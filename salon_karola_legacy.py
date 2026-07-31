@@ -8,6 +8,7 @@ import smtplib
 import secrets
 import sqlite3
 import tempfile
+import unicodedata
 import zipfile
 import json
 import calendar as pycalendar
@@ -1652,24 +1653,40 @@ def redeem_bonus_reward(db, customer_id):
     )
 
 
+CUSTOMER_PERSONAL_PHONE_COLUMN = "Customer_PersönlichesTelefon"
 CUSTOMER_PERSONAL_PHONE_ALIASES = [
+    CUSTOMER_PERSONAL_PHONE_COLUMN,
     "Customer_PersoenlichesTelefon",
     "Customer_Pers?nlichesTelefon",
     "Customer_Pers??nlichesTelefon",
-    "Customer_Pers?nlichesTelefon",
 ]
 
 
-def customer_personal_phone_column(cols=None):
-    cols = list(cols or customer_columns())
+def normalized_customer_column_name(column_name):
+    normalized = unicodedata.normalize("NFKD", str(column_name))
+    return normalized.encode("ascii", "ignore").decode("ascii").casefold().replace("?", "")
+
+
+def is_customer_personal_phone_column(column_name):
+    normalized = normalized_customer_column_name(column_name)
+    return normalized.startswith("customer_pers") and normalized.endswith("telefon")
+
+
+def customer_personal_phone_columns(cols=None):
+    available_columns = list(customer_columns() if cols is None else cols)
+    matching_columns = []
     for column_name in CUSTOMER_PERSONAL_PHONE_ALIASES:
-        if column_name in cols:
-            return column_name
-    for column_name in cols:
-        lowered = str(column_name).lower()
-        if lowered.startswith("customer_pers") and "telefon" in lowered:
-            return column_name
-    return CUSTOMER_PERSONAL_PHONE_ALIASES[0]
+        if column_name in available_columns and column_name not in matching_columns:
+            matching_columns.append(column_name)
+    for column_name in available_columns:
+        if is_customer_personal_phone_column(column_name) and column_name not in matching_columns:
+            matching_columns.append(column_name)
+    return matching_columns
+
+
+def customer_personal_phone_column(cols=None):
+    matching_columns = customer_personal_phone_columns(cols)
+    return matching_columns[0] if matching_columns else CUSTOMER_PERSONAL_PHONE_COLUMN
 
 
 def customer_column_reference(column_name, prefix=""):
@@ -1685,8 +1702,17 @@ def customer_mobile_reference(prefix=""):
 
 
 def customer_personal_phone_reference(prefix=""):
-    column_name = customer_personal_phone_column()
-    return customer_column_reference(column_name, prefix)
+    references = [
+        customer_column_reference(column_name, prefix)
+        for column_name in customer_personal_phone_columns()
+    ]
+    references = [reference for reference in references if reference]
+    if not references:
+        return None
+    if len(references) == 1:
+        return references[0]
+    populated_references = [f"NULLIF({reference}, '')" for reference in references]
+    return f"COALESCE({', '.join(populated_references)})"
 
 
 def customer_contact_select_sql(prefix=""):
@@ -2346,21 +2372,29 @@ def _row_value(row, *keys, default=""):
         return default
     aliases = {
         "Customer_PersoenlichesTelefon": [
+            CUSTOMER_PERSONAL_PHONE_COLUMN,
             "Customer_PersoenlichesTelefon",
             "Customer_Pers?nlichesTelefon",
             "Customer_Pers??nlichesTelefon",
-            "Customer_Pers?nlichesTelefon",
         ],
-        "Customer_Pers?nlichesTelefon": [
+        CUSTOMER_PERSONAL_PHONE_COLUMN: [
+            CUSTOMER_PERSONAL_PHONE_COLUMN,
             "Customer_PersoenlichesTelefon",
             "Customer_Pers?nlichesTelefon",
             "Customer_Pers??nlichesTelefon",
-            "Customer_Pers?nlichesTelefon",
         ],
     }
     available = set(row.keys()) if hasattr(row, "keys") else set()
     for key in keys:
-        for candidate in aliases.get(key, [key]):
+        candidates = list(aliases.get(key, [key]))
+        if is_customer_personal_phone_column(key):
+            candidates.extend(
+                column_name
+                for column_name in available
+                if is_customer_personal_phone_column(column_name)
+                and column_name not in candidates
+            )
+        for candidate in candidates:
             if candidate in available:
                 value = row[candidate]
                 if value is None:
