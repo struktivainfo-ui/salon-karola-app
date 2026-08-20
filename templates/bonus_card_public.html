@@ -5,9 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0d0b09">
   <title>Digitale Bonuscard &middot; Salon Karola</title>
-  <script src="{{ url_for('static', filename='js/pwa-cleanup.js', v=app_version) }}"></script>
+  {% if bonus_card_manifest_url %}<link rel="manifest" href="{{ bonus_card_manifest_url }}">{% endif %}
+  <script src="{{ url_for('static', filename='js/bonus-card-public.js', v=app_version) }}"></script>
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v=app_version) }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/bonus-card-public.css', v=app_version) }}">
 </head>
 <body class="app-body endpoint-bonus_card_public">
   <main class="app-main">
@@ -45,9 +47,9 @@
           <p class="bonuscard-progress">{{ bonus_card.filled_stamps }} von {{ bonus_card.target }} Stempeln gesammelt</p>
 
           {% if bonus_card.reward_available %}
-          <div class="bonuscard-reward" role="status">
-            <strong>&#127881; 10 &euro; Bonus verf&uuml;gbar</strong>
-            <span>Bitte im Salon beim n&auml;chsten Besuch vorzeigen.</span>
+          <div class="bonuscard-reward" role="status" data-bonuscard-celebration data-celebration-key="{{ bonus_card.celebration_key }}">
+            <strong>12 Besuche geschafft!</strong>
+            <span>Sie erhalten 10 &euro; Gutschrift auf Ihren n&auml;chsten Salonbesuch. Bitte diese volle Karte im Salon vorzeigen.</span>
           </div>
           {% endif %}
 
@@ -76,6 +78,17 @@
             <img src="{{ confirm_qr_url }}" alt="QR-Code zur internen Bonusbesuch-Best&auml;tigung">
           </div>
           {% endif %}
+          <section class="bonuscard-save-panel" aria-labelledby="bonuscardSaveTitle" data-bonuscard-save-panel>
+            <h2 id="bonuscardSaveTitle">Bonuscard auf dem Handy speichern</h2>
+            <p>So ist Ihre pers&ouml;nliche Karte beim n&auml;chsten Besuch direkt griffbereit.</p>
+            <button type="button" class="bonuscard-save-button" data-bonuscard-save-button>Auf dem Handy speichern</button>
+            <p class="bonuscard-save-status" data-bonuscard-save-status hidden>Die Bonuscard ist bereits als App ge&ouml;ffnet.</p>
+            <div class="bonuscard-save-steps" data-bonuscard-save-steps hidden>
+              <h3>Bonuscard zum Startbildschirm hinzuf&uuml;gen</h3>
+              <p data-bonuscard-save-instruction>Öffnen Sie das Browser-Men&uuml; und w&auml;hlen Sie &bdquo;Zum Startbildschirm hinzuf&uuml;gen&ldquo;.</p>
+              <button type="button" class="bonuscard-share-button" data-bonuscard-share-button hidden>Link teilen</button>
+            </div>
+          </section>
         </footer>
         {% else %}
         <section class="bonuscard-card-body bonuscard-not-found" role="status">
@@ -86,5 +99,6 @@
       </article>
     </section>
   </main>
+  <div class="bonuscard-fireworks" data-bonuscard-fireworks aria-hidden="true"></div>
 </body>
 </html>

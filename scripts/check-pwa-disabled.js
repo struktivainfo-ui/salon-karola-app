@@ -17,13 +17,16 @@ const failures = [];
 
 for (const file of browserFiles) {
   const text = fs.readFileSync(file, "utf8");
-  if (/rel=["']manifest["']/i.test(text)) failures.push(`${file}: manifest link found`);
-  if (/serviceWorker\.register\s*\(/.test(text)) failures.push(`${file}: service worker registration found`);
-  if (/deferredPrompt|__skBonuscardSavePrompt|\.prompt\s*\(/.test(text)) failures.push(`${file}: saved install prompt found`);
-  if (file !== path.join("static", "js", "pwa-cleanup.js") && /beforeinstallprompt/i.test(text)) {
+  const isBonuscardTemplate = file === path.join("templates", "bonus_card_public.html");
+  const isBonuscardScript = file === path.join("static", "js", "bonus-card-public.js");
+  const isBonuscardInstallFile = isBonuscardTemplate || isBonuscardScript;
+  if (!isBonuscardTemplate && /rel=["']manifest["']/i.test(text)) failures.push(`${file}: manifest link found`);
+  if (!isBonuscardScript && /serviceWorker\.register\s*\(/.test(text)) failures.push(`${file}: service worker registration found`);
+  if (!isBonuscardScript && /deferredPrompt|__skBonuscardSavePrompt|\.prompt\s*\(/.test(text)) failures.push(`${file}: saved install prompt found`);
+  if (file !== path.join("static", "js", "pwa-cleanup.js") && !isBonuscardScript && /beforeinstallprompt/i.test(text)) {
     failures.push(`${file}: install prompt listener found outside cleanup blocker`);
   }
-  if (/App installieren|Zum Startbildschirm|Zum Home-Bildschirm|Kundenkarte (?:auf dem Handy )?speichern/i.test(text)) {
+  if (!isBonuscardInstallFile && /App installieren|Zum Startbildschirm|Zum Home-Bildschirm|(?:Kundenkarte|Bonuscard) (?:auf dem Handy )?speichern/i.test(text)) {
     failures.push(`${file}: install UI text found`);
   }
 }
@@ -43,6 +46,7 @@ for (const required of [
 const app = fs.readFileSync("salon_karola_legacy.py", "utf8");
 if (!app.includes("ENABLE_SERVICE_WORKER = False")) failures.push("service worker feature is not hard-disabled");
 if (!/Response\("\{\}\\n", status=410/.test(app)) failures.push("manifest endpoint is not disabled");
+if (!app.includes('@app.route("/bonuscard/service-worker.js")')) failures.push("isolated bonuscard service worker route missing");
 
 if (failures.length) {
   console.error(failures.join("\n"));

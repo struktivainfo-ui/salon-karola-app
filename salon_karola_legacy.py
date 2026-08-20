@@ -1470,6 +1470,7 @@ def bonus_card_context(customer):
 
 
 def public_bonus_card_context(customer, next_appointment=None):
+    token = (_row_value(customer, "bonus_card_token") or "").strip()
     first_name = ((_row_value(customer, "_firstname") or "").strip())[:80]
     try:
         visits = int(_row_value(customer, "bonus_visits", default=0) or 0)
@@ -1477,12 +1478,18 @@ def public_bonus_card_context(customer, next_appointment=None):
         visits = 0
     visits = max(0, visits)
     filled_stamps = min(visits, BONUS_CARD_TARGET_VISITS)
+    try:
+        rewards = int(_row_value(customer, "bonus_rewards_redeemed", default=0) or 0)
+    except (TypeError, ValueError):
+        rewards = 0
     return {
+        "token": token,
         "first_name": first_name,
         "visits": visits,
         "filled_stamps": filled_stamps,
         "target": BONUS_CARD_TARGET_VISITS,
         "reward_available": visits >= BONUS_CARD_TARGET_VISITS,
+        "celebration_key": f"{token}:{rewards}:{BONUS_CARD_TARGET_VISITS}",
         "stamp_slots": list(range(1, BONUS_CARD_TARGET_VISITS + 1)),
         "next_appointment": public_appointment_context(next_appointment),
     }
@@ -1612,6 +1619,8 @@ def confirm_bonus_visit(db, customer, *, stamped_by=None):
         """,
         (BONUS_CARD_TARGET_VISITS, customer_id),
     )
+    if visits + 1 >= BONUS_CARD_TARGET_VISITS:
+        return True, "12 Besuche geschafft! Der Kunde erh\u00e4lt 10 \u20ac Gutschrift."
     return True, "Besuch best\u00e4tigt. Der Kunde hat heute einen Stempel erhalten."
 
 
@@ -1641,7 +1650,7 @@ def correct_bonus_visit(db, customer_id, *, stamped_by=None):
 
 
 def redeem_bonus_reward(db, customer_id):
-    db.execute(
+    result = db.execute(
         """
         UPDATE _Customers
         SET bonus_rewards_redeemed = COALESCE(bonus_rewards_redeemed, 0) + 1,
@@ -1651,6 +1660,7 @@ def redeem_bonus_reward(db, customer_id):
         """,
         (customer_id, BONUS_CARD_TARGET_VISITS),
     )
+    return result.rowcount == 1
 
 
 CUSTOMER_PERSONAL_PHONE_COLUMN = "Customer_PersönlichesTelefon"
@@ -4372,6 +4382,58 @@ self.addEventListener('activate', (event) => {
     return response
 
 
+@app.route("/bonuscard/<token>/manifest.webmanifest")
+def bonus_card_manifest(token):
+    token = (token or "").strip()[:180]
+    customer = load_bonus_customer_by_token(get_db(), token)
+    if not customer:
+        return Response("{}\n", status=404, mimetype="application/manifest+json")
+    payload = {
+        "id": f"/bonuscard/{token}",
+        "name": "Salon Karola Bonuscard",
+        "short_name": "Karola Bonus",
+        "description": "Pers\u00f6nliche digitale Bonuscard von Salon Karola",
+        "start_url": f"/bonuscard/{token}",
+        "scope": "/bonuscard/",
+        "display": "standalone",
+        "background_color": "#0d0b09",
+        "theme_color": "#0d0b09",
+        "icons": [
+            {
+                "src": "/static/icons/icon-192.png",
+                "sizes": "192x192",
+                "type": "image/png",
+                "purpose": "any maskable",
+            },
+            {
+                "src": "/static/icons/icon-512.png",
+                "sizes": "512x512",
+                "type": "image/png",
+                "purpose": "any maskable",
+            },
+        ],
+    }
+    return apply_no_cache_headers(
+        Response(
+            json.dumps(payload, ensure_ascii=False),
+            mimetype="application/manifest+json",
+        )
+    )
+
+
+@app.route("/bonuscard/service-worker.js")
+def bonus_card_service_worker():
+    content = """self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
+self.addEventListener('fetch', (event) => {
+  event.respondWith(fetch(event.request, { cache: 'no-store' }));
+});
+"""
+    response = Response(content, mimetype="application/javascript")
+    response.headers["Service-Worker-Allowed"] = "/bonuscard/"
+    return apply_no_cache_headers(response)
+
+
 # ---------- Routes ----------
 @app.route("/safe-start")
 def safe_start():
@@ -6326,7 +6388,7 @@ def bonus_card_public(token):
     if token:
         customer = get_db().execute(
             f"""
-            SELECT _id, _firstname, bonus_visits
+            SELECT _id, _firstname, bonus_card_token, bonus_visits, bonus_rewards_redeemed
             FROM _Customers
             WHERE bonus_card_token = ?
               AND {visible_customer_condition('_Customers')}
@@ -6340,6 +6402,7 @@ def bonus_card_public(token):
     return render_template(
         "bonus_card_public.html",
         bonus_card=public_bonus_card_context(customer, next_appointment=next_appointment) if customer else None,
+        bonus_card_manifest_url=url_for("bonus_card_manifest", token=token) if customer else "",
         confirm_qr_url=bonus_confirm_qr_url(token) if customer else "",
         confirm_url=bonus_confirm_url(token) if customer else "",
         current_endpoint="bonus_card_public",
@@ -6733,9 +6796,12 @@ def customer_bonus_redeem(customer_id):
     except (TypeError, ValueError):
         visits = 0
     if visits >= BONUS_CARD_TARGET_VISITS:
-        redeem_bonus_reward(db, customer_id)
-        db.commit()
-        flash("Bonus wurde eingel\u00f6st und die Bonuscard neu gestartet.")
+        if redeem_bonus_reward(db, customer_id):
+            db.commit()
+            flash("10 \u20ac Gutschrift wurde eingel\u00f6st. Die Bonuscard startet wieder bei 0 von 12.")
+        else:
+            db.rollback()
+            flash("Die Gutschrift wurde nicht ver\u00e4ndert. Bitte den Bonusstand erneut pr\u00fcfen.")
     else:
         flash("10 \u20ac Bonus verf\u00fcgbar")
     return redirect(url_for("customer_detail", customer_id=customer_id))
