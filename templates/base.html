@@ -557,6 +557,14 @@
       }
 
       function flagVersionChangeForReload() {
+        // Browser/PWA updates are disabled for the main app. Remember the version
+        // silently so an old local value cannot trigger a non-functional prompt.
+        if (!serviceWorkerFeatureEnabled || !autoServiceWorkerBootAllowed) {
+          persistSeenAppVersion(APP_VERSION);
+          clearUpdateFlags();
+          closeUpdatePrompt();
+          return;
+        }
         const seenVersion = getSeenAppVersion();
         if (seenVersion && seenVersion !== APP_VERSION) {
           showUpdatePrompt("Es steht eine neue Version zur Verf\u00fcgung. Bitte jetzt aktualisieren.");
