@@ -73,7 +73,7 @@
       </div>
       <div class="step callback" id="callbackStep">
         <h2 class="step-title"><span class="number">03</span> Rückruf anfragen</h2>
-        <p class="intro" style="margin:0 0 12px;">Für diese Leistung stimmen wir Dauer und Wunsch mit dir persönlich ab.</p>
+        <p class="intro" style="margin:0 0 12px;">Für Brautfrisuren, Hochsteckfrisuren oder einen glanzvollen Auftritt bei Events stimmen wir Dauer und Wunsch persönlich mit dir ab.</p>
         <div class="field-row"><div><label for="previewName">Name</label><input id="previewName" type="text" placeholder="Dein Name"></div><div><label for="previewPhone">Telefon</label><input id="previewPhone" type="tel" placeholder="Telefonnummer"></div></div>
         <button class="submit" type="button" id="previewCallback" style="margin-top:16px;">Rückruf anfragen</button>
         <div class="confirmation" id="callbackConfirmation"><strong>So würde es aussehen:</strong> Das Team bekommt deinen Rückrufwunsch und meldet sich zur Terminabsprache.</div>
@@ -84,16 +84,16 @@
   <script>
     const services = {
       damen: [
-        { name: 'Schneiden', note: '30 Minuten' },
-        { name: 'Waschen, Legen & Föhnen', note: '60 Minuten' },
-        { name: 'Farbe', note: '90 Minuten: 30 Min. Auftragen, 30 Min. Einwirken, 30 Min. Ausspülen' },
-        { name: 'Strähnen', note: 'Dauer nach persönlicher Absprache', callback: true },
-        { name: 'Eventfrisur', note: 'Nur nach persönlicher Absprache', callback: true }
+        { name: 'Schneiden', duration: 30 },
+        { name: 'Waschen, Legen & Föhnen', duration: 60 },
+        { name: 'Farbe', duration: 90, detail: '30 Min. Auftragen, 30 Min. Einwirken, 30 Min. Ausspülen' },
+        { name: 'Strähnen', duration: 90, detail: '90 Minuten in der Vorschau' },
+        { name: 'Eventfrisur', callback: true, detail: 'Brautfrisuren, Hochsteckfrisuren oder ein glanzvoller Auftritt bei Events' }
       ],
       herren: [
-        { name: 'Schneiden', note: '30 Minuten' },
-        { name: 'Färben', note: '90 Minuten: 30 Min. Auftragen, 30 Min. Einwirken, 30 Min. Ausspülen' },
-        { name: 'Rasur', note: 'Dauer nach persönlicher Absprache', callback: true }
+        { name: 'Schneiden', duration: 30 },
+        { name: 'Färben', duration: 90, detail: '30 Min. Auftragen, 30 Min. Einwirken, 30 Min. Ausspülen' },
+        { name: 'Bart', duration: 15 }
       ]
     };
     const categoryChoices = document.getElementById('categoryChoices');
@@ -103,28 +103,41 @@
     const requestStep = document.getElementById('requestStep');
     const callbackStep = document.getElementById('callbackStep');
     let selectedCategory = 'damen';
+    let selectedServices = [];
 
-    function selectService(service) {
-      serviceChoices.querySelectorAll('.choice').forEach((item) => item.classList.toggle('selected', item.dataset.service === service.name));
-      serviceNote.innerHTML = `<strong>${service.name}</strong> · ${service.note}`;
-      const isCallback = Boolean(service.callback);
-      timeStep.hidden = isCallback;
-      requestStep.hidden = isCallback;
-      callbackStep.classList.toggle('visible', isCallback);
+    function updateServiceSelection() {
+      serviceChoices.querySelectorAll('.choice').forEach((item) => item.classList.toggle('selected', selectedServices.some((service) => service.name === item.dataset.service)));
+      const hasEventService = selectedServices.some((service) => service.callback);
+      const totalMinutes = selectedServices.reduce((sum, service) => sum + (service.duration || 0), 0);
+      const names = selectedServices.map((service) => service.name).join(' + ');
+      const details = selectedServices.map((service) => service.detail).filter(Boolean).join(' · ');
+      serviceNote.innerHTML = hasEventService
+        ? `<strong>${names}</strong> · Rückruf zur persönlichen Abstimmung${details ? ` · ${details}` : ''}`
+        : `<strong>${names || 'Bitte mindestens eine Leistung wählen'}</strong>${totalMinutes ? ` · voraussichtlich ${totalMinutes} Minuten` : ''}${details ? ` · ${details}` : ''}`;
+      timeStep.hidden = hasEventService || selectedServices.length === 0;
+      requestStep.hidden = hasEventService || selectedServices.length === 0;
+      callbackStep.classList.toggle('visible', hasEventService);
     }
 
     function renderServices() {
       serviceChoices.innerHTML = '';
+      selectedServices = [services[selectedCategory][0]];
       services[selectedCategory].forEach((service, index) => {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = `choice${index === 0 ? ' selected' : ''}`;
         button.dataset.service = service.name;
         button.textContent = service.name;
-        button.addEventListener('click', () => selectService(service));
+        button.addEventListener('click', () => {
+          const isSelected = selectedServices.some((item) => item.name === service.name);
+          selectedServices = isSelected
+            ? selectedServices.filter((item) => item.name !== service.name)
+            : [...selectedServices, service];
+          updateServiceSelection();
+        });
         serviceChoices.appendChild(button);
       });
-      selectService(services[selectedCategory][0]);
+      updateServiceSelection();
     }
 
     categoryChoices.querySelectorAll('.choice').forEach((button) => button.addEventListener('click', () => {
