@@ -14,7 +14,7 @@
 
     <div class="simple-summary-box">
       <div><strong>Aktuell</strong><span>{{ appt['appointment_at'][:16].replace('T', ' ') if appt['appointment_at'] else '-' }}</span></div>
-      <div><strong>Mitarbeiterin</strong><span>{{ appt['staff_name'] or simple_default_staff }}</span></div>
+      <div><strong>Mitarbeiterin</strong><span>{{ (appt['staff_name'] or simple_default_staff)|staff_label }}</span></div>
       <div><strong>Status</strong><span>{{ appt['status'] or 'geplant' }}</span></div>
       <div><strong>Service</strong><span>{{ appt['service_summary'] or appt['title'] or 'Termin' }}</span></div>
     </div>

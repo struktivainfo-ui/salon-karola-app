@@ -53,7 +53,7 @@
         <div class="premium-mini-card">
           <div class="premium-mini-label">Naechster Termin</div>
           <div class="premium-mini-value">{% if upcoming %}{{ upcoming[0]['appointment_at']|dt }}{% else %}Heute frei{% endif %}</div>
-          <div class="premium-mini-sub">{% if upcoming %}{{ upcoming[0]['_firstname'] }} {{ upcoming[0]['_name'] }} - {{ upcoming[0]['staff_name'] or 'Ute' }}{% else %}Kein Termin geplant{% endif %}</div>
+          <div class="premium-mini-sub">{% if upcoming %}{{ upcoming[0]['_firstname'] }} {{ upcoming[0]['_name'] }} - {{ (upcoming[0]['staff_name'] or default_staff)|staff_label }}{% else %}Kein Termin geplant{% endif %}</div>
         </div>
         <div class="premium-mini-card">
           <div class="premium-mini-label">Offene Punkte</div>
@@ -69,7 +69,7 @@
           <div class="premium-mini-label">Team</div>
           <div class="premium-mini-stack">
             {% for row in staff_counts %}
-            <div>{{ row['staff_name'] or 'Ute' }} - {{ row['count'] or 0 }}</div>
+            <div>{{ (row['staff_name'] or default_staff)|staff_label }} - {{ row['count'] or 0 }}</div>
             {% else %}
             <div>Noch keine Termine</div>
             {% endfor %}
@@ -93,7 +93,7 @@
             <strong>{{ item['_firstname'] }} {{ item['_name'] }}</strong>
             <span class="premium-badge">{{ item['appointment_at']|dt }}</span>
           </div>
-          <div class="premium-list-sub">{{ item['title'] or 'Salon-Termin' }} - {{ item['staff_name'] or 'Ute' }}</div>
+          <div class="premium-list-sub">{{ item['title'] or 'Salon-Termin' }} - {{ (item['staff_name'] or default_staff)|staff_label }}</div>
         </div>
         {% else %}
         <div class="premium-list-empty">Heute sind noch keine Termine eingetragen.</div>
@@ -160,7 +160,7 @@
             <strong>{{ item['_firstname'] }} {{ item['_name'] }}</strong>
             <span class="premium-badge">{{ item['appointment_at']|dt }}</span>
           </div>
-          <div class="premium-list-sub">{{ item['title'] or 'Salon-Termin' }} - {{ item['staff_name'] or 'Ute' }}</div>
+          <div class="premium-list-sub">{{ item['title'] or 'Salon-Termin' }} - {{ (item['staff_name'] or default_staff)|staff_label }}</div>
         </div>
         {% else %}
         <div class="premium-list-empty">Keine offenen Punkte fuer heute.</div>

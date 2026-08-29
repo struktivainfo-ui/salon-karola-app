@@ -705,9 +705,10 @@ ENABLE_SCHEDULER = env_bool("ENABLE_SCHEDULER", False)
 # Browser-PWA und Web-Service-Worker bleiben dauerhaft deaktiviert.
 ENABLE_SERVICE_WORKER = False
 ENABLE_FIREBASE = env_bool("ENABLE_FIREBASE", False)
-CONFIGURED_STAFF_MEMBERS = ["Ute", "Jessi", "Sven"]
+CONFIGURED_STAFF_MEMBERS = ["Jessi", "Sven"]
+RETIRED_STAFF_NAMES = {"Ute"}
 ADMIN_STAFF_NAMES = {"Sven"}
-PRIMARY_BOOKING_STAFF = ["Ute", "Jessi"]
+PRIMARY_BOOKING_STAFF = ["Jessi"]
 SERVICE_PRESETS = [
     {"id": "schneiden", "label": "Schneiden", "active": 30, "processing": 0},
     {"id": "foehnen", "label": "Foehnen", "active": 30, "processing": 0},
@@ -755,6 +756,12 @@ def login_required(view):
                 return jsonify({"ok": False, "error": "Bitte zuerst anmelden."}), 401
             next_target = request.full_path if request.query_string else request.path
             return redirect(url_for("login", next=safe_next_target(next_target, fallback_endpoint="login")))
+        if (session.get("staff_name") or "").strip() in RETIRED_STAFF_NAMES:
+            session.clear()
+            if request.path.startswith("/api/"):
+                return jsonify({"ok": False, "error": "Dieses Mitarbeiterkonto ist nicht mehr aktiv."}), 403
+            flash("Dieses Mitarbeiterkonto ist nicht mehr aktiv.")
+            return redirect(url_for("login"))
         return view(*args, **kwargs)
     return wrapped
 
@@ -870,15 +877,30 @@ def get_staff_members(db=None):
     fallback = list(dict.fromkeys(CONFIGURED_STAFF_MEMBERS))
     try:
         conn = db or get_db()
-        rows = conn.execute("SELECT staff_name FROM staff_users WHERE COALESCE(staff_name, '') <> '' ORDER BY created_at ASC, id ASC").fetchall()
+        rows = conn.execute(
+            """
+            SELECT staff_name
+            FROM staff_users
+            WHERE COALESCE(staff_name, '') <> ''
+              AND COALESCE(is_active, 1) = 1
+            ORDER BY created_at ASC, id ASC
+            """
+        ).fetchall()
     except Exception:
         rows = []
     names = []
     for row in rows:
         name = (row["staff_name"] or "").strip()
-        if name and name not in names:
+        if name and name not in RETIRED_STAFF_NAMES and name not in names:
             names.append(name)
     return names or fallback
+
+
+def staff_display_name(staff_name, default=None):
+    name = (staff_name or "").strip()
+    if name in RETIRED_STAFF_NAMES:
+        return "Ehemalige Mitarbeiterin"
+    return name or default or DEFAULT_STAFF
 
 
 def get_staff_options(db=None):
@@ -1848,7 +1870,7 @@ def init_db():
                 endpoint TEXT NOT NULL UNIQUE,
                 subscription_json TEXT NOT NULL,
                 provider TEXT NOT NULL DEFAULT 'webpush',
-                staff_name TEXT NOT NULL DEFAULT 'Ute',
+                staff_name TEXT NOT NULL DEFAULT 'Jessi',
                 device_name TEXT,
                 user_agent TEXT,
                 created_at TEXT NOT NULL,
@@ -1870,6 +1892,7 @@ def init_db():
                 display_name TEXT,
                 staff_name TEXT DEFAULT '',
                 is_admin INTEGER NOT NULL DEFAULT 0,
+                is_active INTEGER NOT NULL DEFAULT 1,
                 created_at TEXT NOT NULL
             )
             """
@@ -1949,7 +1972,7 @@ def init_db():
         add_column_if_missing("_Customers", "deleted_at", "TEXT")
 
         add_column_if_missing("appointments", "status", "TEXT DEFAULT 'geplant'")
-        add_column_if_missing("appointments", "staff_name", "TEXT DEFAULT 'Ute'")
+        add_column_if_missing("appointments", "staff_name", "TEXT DEFAULT 'Jessi'")
         add_column_if_missing("appointments", "created_by", "TEXT DEFAULT ''")
         add_column_if_missing(
             "appointments",
@@ -1983,8 +2006,15 @@ def init_db():
             "INTEGER NOT NULL DEFAULT 0",
             fill_sql=f"UPDATE staff_users SET is_admin = CASE WHEN staff_name IN ({admin_staff_names_sql}) THEN 1 ELSE 0 END",
         )
+        add_column_if_missing("staff_users", "is_active", "INTEGER NOT NULL DEFAULT 1")
         conn.execute(
             f"UPDATE staff_users SET is_admin = CASE WHEN staff_name IN ({admin_staff_names_sql}) THEN 1 ELSE 0 END"
+        )
+        conn.execute(
+            "UPDATE staff_users SET is_active = 0 WHERE staff_name IN ({})".format(
+                ", ".join("?" for _ in RETIRED_STAFF_NAMES)
+            ),
+            tuple(RETIRED_STAFF_NAMES),
         )
 
         conn.execute("CREATE INDEX IF NOT EXISTS idx_appointments_at ON appointments(appointment_at)")
@@ -2025,12 +2055,13 @@ def ensure_default_admin(force_reset=False):
                 display_name TEXT,
                 staff_name TEXT DEFAULT '',
                 is_admin INTEGER NOT NULL DEFAULT 0,
+                is_active INTEGER NOT NULL DEFAULT 1,
                 created_at TEXT NOT NULL
             )
             """
         )
 
-        rows = conn.execute("SELECT id, username, password, display_name, staff_name, is_admin FROM staff_users").fetchall()
+        rows = conn.execute("SELECT id, username, password, display_name, staff_name, is_admin, is_active FROM staff_users").fetchall()
         for row in rows:
             stored_password = row[2] or ""
             desired_staff = row[4] or ""
@@ -2054,6 +2085,10 @@ def ensure_default_admin(force_reset=False):
             if desired_is_admin != int(row[5] or 0):
                 updates.append("is_admin = ?")
                 params.append(desired_is_admin)
+            desired_is_active = 0 if desired_staff in RETIRED_STAFF_NAMES else 1
+            if desired_is_active != int(row[6] if row[6] is not None else 1):
+                updates.append("is_active = ?")
+                params.append(desired_is_active)
             if updates:
                 params.append(row[0])
                 conn.execute(f"UPDATE staff_users SET {', '.join(updates)} WHERE id = ?", params)
@@ -2063,7 +2098,7 @@ def ensure_default_admin(force_reset=False):
             if existing:
                 if force_reset and account["password"]:
                     conn.execute(
-                        "UPDATE staff_users SET username = ?, password = ?, display_name = ?, staff_name = ?, is_admin = ? WHERE id = ?",
+                        "UPDATE staff_users SET username = ?, password = ?, display_name = ?, staff_name = ?, is_admin = ?, is_active = 1 WHERE id = ?",
                         (account["username"], hash_password(account["password"]), account["display_name"], account["staff_name"], 1 if account["staff_name"] in ADMIN_STAFF_NAMES else 0, existing[0]),
                     )
                 elif account["display_name"]:
@@ -2073,20 +2108,20 @@ def ensure_default_admin(force_reset=False):
                     ).fetchone()
                     if duplicate_username:
                         conn.execute(
-                            "UPDATE staff_users SET display_name = ?, staff_name = ?, is_admin = ? WHERE id = ?",
+                            "UPDATE staff_users SET display_name = ?, staff_name = ?, is_admin = ?, is_active = 1 WHERE id = ?",
                             (account["display_name"], account["staff_name"], 1 if account["staff_name"] in ADMIN_STAFF_NAMES else 0, existing[0]),
                         )
                     else:
                         conn.execute(
-                            "UPDATE staff_users SET username = ?, display_name = ?, staff_name = ?, is_admin = ? WHERE id = ?",
+                            "UPDATE staff_users SET username = ?, display_name = ?, staff_name = ?, is_admin = ?, is_active = 1 WHERE id = ?",
                             (account["username"], account["display_name"], account["staff_name"], 1 if account["staff_name"] in ADMIN_STAFF_NAMES else 0, existing[0]),
                         )
                 continue
 
             conn.execute(
                 """
-                INSERT INTO staff_users(username, password, display_name, staff_name, is_admin, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO staff_users(username, password, display_name, staff_name, is_admin, is_active, created_at)
+                VALUES (?, ?, ?, ?, ?, 1, ?)
                 """,
                 (
                     account["username"],
@@ -2432,49 +2467,49 @@ COMMUNICATION_TEMPLATE_CATALOG = {
         "title": "Terminbestaetigung",
         "channel": "WhatsApp",
         "category": "Termin",
-        "body": "[Anrede]\nIhr Termin im [Salonname] ist bestaetigt:\n[Terminzeile]\n\nWir freuen uns auf Sie.\nLiebe Gruesse\nJessi & Ute",
+        "body": "[Anrede]\nIhr Termin im [Salonname] ist bestaetigt:\n[Terminzeile]\n\nWir freuen uns auf Sie.\nLiebe Gruesse\nIhr Team von Salon Karola",
     },
     "appointment_reminder": {
         "title": "Terminerinnerung",
         "channel": "WhatsApp / E-Mail",
         "category": "Termin",
-        "body": "[Anrede]\nwir erinnern freundlich an Ihren Termin im [Salonname]:\n[Terminzeile]\n\nLiebe Gruesse\nJessi & Ute",
+        "body": "[Anrede]\nwir erinnern freundlich an Ihren Termin im [Salonname]:\n[Terminzeile]\n\nLiebe Gruesse\nIhr Team von Salon Karola",
     },
     "appointment_change": {
         "title": "Terminaenderung",
         "channel": "WhatsApp",
         "category": "Termin",
-        "body": "[Anrede]\nIhr Termin im [Salonname] wurde geaendert:\nNeuer Termin: [Datum] um [Uhrzeit].\n\nFalls etwas nicht passt, melden Sie sich gerne bei uns.\nLiebe Gruesse\nJessi & Ute",
+        "body": "[Anrede]\nIhr Termin im [Salonname] wurde geaendert:\nNeuer Termin: [Datum] um [Uhrzeit].\n\nFalls etwas nicht passt, melden Sie sich gerne bei uns.\nLiebe Gruesse\nIhr Team von Salon Karola",
     },
     "appointment_cancellation": {
         "title": "Terminabsage",
         "channel": "WhatsApp",
         "category": "Termin",
-        "body": "[Anrede]\nIhr Termin im [Salonname] am [Datum] um [Uhrzeit] wurde abgesagt.\n\nBei Fragen melden Sie sich gerne bei uns.\nLiebe Gruesse\nJessi & Ute",
+        "body": "[Anrede]\nIhr Termin im [Salonname] am [Datum] um [Uhrzeit] wurde abgesagt.\n\nBei Fragen melden Sie sich gerne bei uns.\nLiebe Gruesse\nIhr Team von Salon Karola",
     },
     "birthday_message": {
         "title": "Geburtstag",
         "channel": "WhatsApp / E-Mail",
         "category": "Geburtstag",
-        "body": "Liebe/r [Name],\ndas Team von [Salonname] wuenscht Ihnen alles Gute zum Geburtstag.\n\nAls kleines Geschenk erhalten Sie 10 % auf Ihren naechsten Besuch.\n\nLiebe Gruesse\nJessi & Ute",
+        "body": "Liebe/r [Name],\ndas Team von [Salonname] wuenscht Ihnen alles Gute zum Geburtstag.\n\nAls kleines Geschenk erhalten Sie 10 % auf Ihren naechsten Besuch.\n\nLiebe Gruesse\nIhr Team von Salon Karola",
     },
     "callback_request": {
         "title": "Rueckrufbitte",
         "channel": "WhatsApp",
         "category": "Service",
-        "body": "[Anrede]\nhier ist [Salonname]. Wir wollten Sie kurz erreichen.\nBitte melden Sie sich gerne zurueck, wenn es Ihnen passt.\n\nLiebe Gruesse\nJessi & Ute",
+        "body": "[Anrede]\nhier ist [Salonname]. Wir wollten Sie kurz erreichen.\nBitte melden Sie sich gerne zurueck, wenn es Ihnen passt.\n\nLiebe Gruesse\nIhr Team von Salon Karola",
     },
     "general_message": {
         "title": "Allgemeine Nachricht",
         "channel": "WhatsApp",
         "category": "Service",
-        "body": "[Anrede]\nhier ist [Salonname]. Wir melden uns kurz bei Ihnen.\nWenn Sie Fragen haben, erreichen Sie uns direkt im Salon.\n\nLiebe Gruesse\nJessi & Ute",
+        "body": "[Anrede]\nhier ist [Salonname]. Wir melden uns kurz bei Ihnen.\nWenn Sie Fragen haben, erreichen Sie uns direkt im Salon.\n\nLiebe Gruesse\nIhr Team von Salon Karola",
     },
     "review_request": {
         "title": "Bewertungsbitte",
         "channel": "WhatsApp",
         "category": "Service",
-        "body": "[Anrede]\nvielen Dank fuer Ihren Besuch bei [Salonname].\nWenn Sie zufrieden waren, freuen wir uns sehr ueber eine Google-Bewertung.\n[Bewertungslink]\n\nLiebe Gruesse\nJessi & Ute",
+        "body": "[Anrede]\nvielen Dank fuer Ihren Besuch bei [Salonname].\nWenn Sie zufrieden waren, freuen wir uns sehr ueber eine Google-Bewertung.\n[Bewertungslink]\n\nLiebe Gruesse\nIhr Team von Salon Karola",
     },
 }
 
@@ -2528,7 +2563,7 @@ def _message_staff_label(appointment=None):
     if not appointment:
         return ""
     try:
-        return (appointment.get("staff_name") or "").strip()
+        return staff_display_name(appointment.get("staff_name"))
     except Exception:
         return ""
 
@@ -2602,7 +2637,7 @@ def mail_template_defaults():
             "das Team von Salon Karola wuenscht Ihnen alles Gute zum Geburtstag.\n\n"
             "Als kleines Geschenk erhalten Sie 10 % auf Ihren naechsten Besuch.\n\n"
             "Liebe Gruesse\n"
-            "Jessi & Ute",
+            "Ihr Team von Salon Karola",
         ),
         "appointment": (
             "Terminerinnerung Salon Karola",
@@ -2610,7 +2645,7 @@ def mail_template_defaults():
             "wir erinnern freundlich an Ihren Termin im Salon Karola:\n"
             "{termin}\n\n"
             "Liebe Gruesse\n"
-            "Jessi & Ute",
+            "Ihr Team von Salon Karola",
         ),
     }
 
@@ -2638,6 +2673,8 @@ def sync_default_mail_templates(conn):
         body = (row[1] or "").strip()
         if not subject and not body:
             conn.execute("UPDATE _MailTemplates SET subject = ?, body = ? WHERE id = ?", (values[0], values[1], template_id))
+    # Existing saved templates are future-facing content, not appointment history.
+    conn.execute("UPDATE _MailTemplates SET body = REPLACE(body, 'Jessi & Ute', 'Ihr Team von Salon Karola') WHERE body LIKE '%Jessi & Ute%'")
 
 
 def render_template_text(template_id, customer, appointment=None):
@@ -3237,7 +3274,7 @@ def push_devices_for_staff(staff_name=None):
     for row in rows:
         items.append({
             "id": row["id"],
-            "staff_name": row["staff_name"] or DEFAULT_STAFF,
+            "staff_name": staff_display_name(row["staff_name"], default=DEFAULT_STAFF),
             "device_name": _push_device_label(row),
             "user_agent": (row["user_agent"] or "")[:180],
             "created_at": row["created_at"] or "",
@@ -4052,19 +4089,13 @@ def staff_dashboard_counts():
     tomorrow_start = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%dT00:00")
     rows = db.execute(
         """
-        SELECT COALESCE(staff_name, 'Ute') AS staff_name, COUNT(*) AS cnt
+        SELECT COALESCE(staff_name, ?) AS staff_name, COUNT(*) AS cnt
         FROM appointments
         WHERE appointment_at >= ? AND appointment_at < ?
-        GROUP BY COALESCE(staff_name, 'Ute')
-        ORDER BY CASE COALESCE(staff_name, 'Ute')
-            WHEN 'Ute' THEN 1
-            WHEN 'Jessi' THEN 2
-            WHEN 'Sven' THEN 3
-            ELSE 99
-        END,
-        COALESCE(staff_name, 'Ute')
+        GROUP BY COALESCE(staff_name, ?)
+        ORDER BY COALESCE(staff_name, ?)
         """,
-        (today_start, tomorrow_start),
+        (get_default_staff(db), today_start, tomorrow_start, get_default_staff(db), get_default_staff(db)),
     ).fetchall()
 
     members = get_staff_members(db)
@@ -4225,7 +4256,7 @@ def appointments_for_day(selected_date, staff_name="Alle", limit=120, db=None):
     params.append(limit)
     rows = conn.execute(query, tuple(params)).fetchall()
     items = []
-    source_staff = staff_name if staff_name in {"Alle", "Ute", "Jessi"} else "Alle"
+    source_staff = staff_name if staff_name in get_staff_options(conn) else "Alle"
     source_mine = 0 if is_admin_world_session() or source_staff == "Alle" else 1
     for row in rows:
         dt = _parse_dt_safe(row["appointment_at"])
@@ -4237,6 +4268,7 @@ def appointments_for_day(selected_date, staff_name="Alle", limit=120, db=None):
                 "customer_name": customer_full_name(row) or "Manueller Termin",
                 "service_label": (row["service_summary"] or row["title"] or "Termin").strip(),
                 "staff_name": row["staff_name"] or get_default_staff(conn),
+                "staff_label": staff_display_name(row["staff_name"], default=get_default_staff(conn)),
                 "status": row["status"] or "geplant",
                 "time_label": dt.strftime("%H:%M") if dt else "--:--",
                 "appointment_label": dt.strftime("%d.%m.%Y %H:%M") if dt else (row["appointment_at"] or ""),
@@ -4298,7 +4330,7 @@ def appointment_conflict_exists(appointment_id, appointment_at, staff_name, *, c
 
 
 def calendar_day_redirect_for(date_value, staff_name, *, mine=0):
-    safe_staff = staff_name if staff_name in {"Alle", "Ute", "Jessi"} else "Alle"
+    safe_staff = staff_name if staff_name in get_staff_options() else "Alle"
     safe_mine = 1 if str(mine).strip().lower() in {"1", "true", "yes", "on"} else 0
     return url_for("calendar_view", view="day", date=date_value, staff=safe_staff, mine=safe_mine)
 
@@ -4309,7 +4341,7 @@ def appointment_delete_redirect_target(row, fallback_date=None, fallback_staff=N
     appointment_at = str(row["appointment_at"] or "")
     date_value = appointment_at[:10] if len(appointment_at) >= 10 else (fallback_date or datetime.now().date().isoformat())
     staff_name = (row["staff_name"] or fallback_staff or "Alle").strip()
-    if staff_name not in {"Alle", "Ute", "Jessi"}:
+    if staff_name not in get_staff_options():
         staff_name = fallback_staff or "Alle"
     mine_value = 0 if is_admin_world_session() else (1 if staff_name != "Alle" else fallback_mine)
     return calendar_day_redirect_for(date_value, staff_name or "Alle", mine=mine_value)
@@ -5369,22 +5401,22 @@ def staff_today():
     staff_raw = (request.args.get("staff") or ("Alle" if not mine_mode else own_staff)).strip()
     if mine_mode or not staff_raw or staff_raw == "Sven":
         staff_raw = own_staff
-    if staff_raw not in {"Alle", "Ute", "Jessi"}:
+    if staff_raw not in get_staff_options(db):
         staff_raw = own_staff
 
     all_items = appointments_for_day(selected_date, "Alle", limit=180, db=db)
     own_items = appointments_for_day(selected_date, own_staff, limit=120, db=db)
     filtered_items = own_items if mine_mode else appointments_for_day(selected_date, staff_raw, limit=180, db=db)
 
-    col_ute = []
-    col_jessi = []
+    active_columns = {member: [] for member in staff_members_for_simple_mode(db)}
+    col_legacy = []
     col_general = []
     for item in all_items:
         staff_name = (item.get("staff_name") or "").strip()
-        if staff_name == "Ute":
-            col_ute.append(item)
-        elif staff_name == "Jessi":
-            col_jessi.append(item)
+        if staff_name in active_columns:
+            active_columns[staff_name].append(item)
+        elif staff_name in RETIRED_STAFF_NAMES:
+            col_legacy.append(item)
         else:
             col_general.append(item)
 
@@ -5398,41 +5430,34 @@ def staff_today():
                 "free_slots": quick_free_slots_for_staff(selected_date, own_staff),
             }
         )
-    elif staff_raw == "Ute":
+    elif staff_raw in active_columns:
         visible_sections.append(
             {
-                "title": "Ute",
-                "subtitle": "Heute fuer Ute",
-                "items": col_ute,
-                "free_slots": quick_free_slots_for_staff(selected_date, "Ute"),
-            }
-        )
-    elif staff_raw == "Jessi":
-        visible_sections.append(
-            {
-                "title": "Jessi",
-                "subtitle": "Heute fuer Jessi",
-                "items": col_jessi,
-                "free_slots": quick_free_slots_for_staff(selected_date, "Jessi"),
+                "title": staff_raw,
+                "subtitle": f"Heute fuer {staff_raw}",
+                "items": active_columns[staff_raw],
+                "free_slots": quick_free_slots_for_staff(selected_date, staff_raw),
             }
         )
     else:
-        visible_sections.extend(
-            [
+        for member, items in active_columns.items():
+            visible_sections.append(
                 {
-                    "title": "Ute",
-                    "subtitle": "Schneller Start fuer Ute",
-                    "items": col_ute,
-                    "free_slots": quick_free_slots_for_staff(selected_date, "Ute"),
-                },
+                    "title": member,
+                    "subtitle": f"Schneller Start fuer {member}",
+                    "items": items,
+                    "free_slots": quick_free_slots_for_staff(selected_date, member),
+                }
+            )
+        if col_legacy:
+            visible_sections.append(
                 {
-                    "title": "Jessi",
-                    "subtitle": "Schneller Start fuer Jessi",
-                    "items": col_jessi,
-                    "free_slots": quick_free_slots_for_staff(selected_date, "Jessi"),
-                },
-            ]
-        )
+                    "title": "Bestehende Termine",
+                    "subtitle": "Bitte bei Bedarf neu zuordnen",
+                    "items": col_legacy,
+                    "free_slots": [],
+                }
+            )
         if col_general:
             visible_sections.append(
                 {
@@ -5487,11 +5512,10 @@ def staff_today():
         reminder_items=due_reminders(limit=4),
         birthday_items=upcoming_birthdays(limit=4),
         count_total=len(all_items),
-        count_ute=len(col_ute),
-        count_jessi=len(col_jessi),
+        active_staff_counts={name: len(items) for name, items in active_columns.items()},
+        count_legacy=len(col_legacy),
         count_general=len(col_general),
-        free_slots_ute=quick_free_slots_for_staff(selected_date, "Ute"),
-        free_slots_jessi=quick_free_slots_for_staff(selected_date, "Jessi"),
+        active_free_slots={name: quick_free_slots_for_staff(selected_date, name) for name in active_columns},
         new_appointment_staff=new_appointment_staff,
     )
 
@@ -5527,7 +5551,7 @@ def staff_new_appointment():
                 )
             )
         at_raw = (request.args.get("appointment_at") or "").strip()
-        staff = (request.args.get("staff") or default_staff_for_simple_mode(get_db())).strip() or "Ute"
+        staff = (request.args.get("staff") or default_staff_for_simple_mode(get_db())).strip() or default_staff_for_simple_mode(get_db())
         parsed = _parse_dt_safe(at_raw)
         day = (parsed.date().isoformat() if parsed else datetime.now().date().isoformat())
         return redirect(url_for("calendar_view", view="day", date=day, staff=staff, mine=1))
@@ -6066,29 +6090,28 @@ def api_calendar_month():
     rows = get_db().execute(
         """
         SELECT substr(appointment_at, 1, 10) AS day_key,
-               COALESCE(staff_name, 'Ute') AS staff_name,
+               COALESCE(staff_name, ?) AS staff_name,
                COUNT(*) AS cnt
         FROM appointments
         WHERE appointment_at >= ? AND appointment_at < ?
-        GROUP BY substr(appointment_at, 1, 10), COALESCE(staff_name, 'Ute')
+        GROUP BY substr(appointment_at, 1, 10), COALESCE(staff_name, ?)
         ORDER BY day_key ASC
         """,
-        (month_start.isoformat(), month_end.isoformat()),
+        (get_default_staff(get_db()), month_start.isoformat(), month_end.isoformat(), get_default_staff(get_db())),
     ).fetchall()
 
+    active_staff = get_staff_options(get_db())
     days = {}
     for row in rows:
         day_key = (row["day_key"] or "").strip()
         if not day_key:
             continue
-        days.setdefault(day_key, {"date": day_key, "total": 0, "ute": 0, "jessi": 0})
+        days.setdefault(day_key, {"date": day_key, "total": 0, "staff": {name: 0 for name in active_staff}})
         cnt = int(row["cnt"] or 0)
         days[day_key]["total"] += cnt
-        staff = (row["staff_name"] or "").strip().lower()
-        if staff == "ute":
-            days[day_key]["ute"] += cnt
-        elif staff == "jessi":
-            days[day_key]["jessi"] += cnt
+        staff_name = (row["staff_name"] or "").strip()
+        if staff_name in days[day_key]["staff"]:
+            days[day_key]["staff"][staff_name] += cnt
 
     return json_no_store({"ok": True, "year": year, "month": month, "days": list(days.values())})
 
@@ -6097,13 +6120,14 @@ def api_calendar_month():
 @login_required
 def api_calendar_day():
     selected_date = parse_iso_date(request.args.get("date"))
-    staff = (request.args.get("staff") or "all").strip().lower()
-    if staff not in {"all", "ute", "jessi"}:
+    active_staff = get_staff_options(get_db())
+    staff = (request.args.get("staff") or "all").strip()
+    if staff.lower() != "all" and staff not in active_staff:
         staff = "all"
 
     rows = appointments_for_day(selected_date, "Alle", limit=220, db=get_db())
-    ute_items = []
-    jessi_items = []
+    items_by_staff = {name: [] for name in active_staff}
+    legacy_items = []
     for item in rows:
         staff_name = (item.get("staff_name") or "").strip().lower()
         payload_item = {
@@ -6113,24 +6137,24 @@ def api_calendar_day():
             "customer_name": item.get("customer_name") or "Termin",
             "service": item.get("service_label") or "Termin",
             "status": item.get("status") or "geplant",
-            "staff_name": item.get("staff_name") or "",
+            "staff_name": staff_display_name(item.get("staff_name"), default=get_default_staff(get_db())),
             "notes": item.get("notes_short") or "",
             "call_url": item.get("call_url") or "",
             "whatsapp_url": item.get("whatsapp_url") or "",
             "edit_url": item.get("edit_url") or "",
         }
-        if staff_name == "ute":
-            ute_items.append(payload_item)
-        elif staff_name == "jessi":
-            jessi_items.append(payload_item)
+        raw_staff_name = (item.get("staff_name") or "").strip()
+        if raw_staff_name in items_by_staff:
+            items_by_staff[raw_staff_name].append(payload_item)
+        else:
+            legacy_items.append(payload_item)
 
     hours = opening_hours_for_date(selected_date)
     opening = {"open": bool(hours), "start": (hours[0] if hours else ""), "end": (hours[1] if hours else "")}
-    if staff == "ute":
-        return json_no_store({"ok": True, "date": selected_date.isoformat(), "opening": opening, "ute": ute_items, "jessi": []})
-    if staff == "jessi":
-        return json_no_store({"ok": True, "date": selected_date.isoformat(), "opening": opening, "ute": [], "jessi": jessi_items})
-    return json_no_store({"ok": True, "date": selected_date.isoformat(), "opening": opening, "ute": ute_items, "jessi": jessi_items})
+    if staff.lower() != "all":
+        items_by_staff = {name: values if name == staff else [] for name, values in items_by_staff.items()}
+        legacy_items = []
+    return json_no_store({"ok": True, "date": selected_date.isoformat(), "opening": opening, "staff": items_by_staff, "legacy": legacy_items})
 
 
 @app.route("/api/appointments", methods=["POST"])
@@ -7002,7 +7026,8 @@ def staff_appointment_edit(appointment_id):
     requested_staff = (request.args.get("staff") or "").strip()
     requested_date = (request.args.get("date") or "").strip()
     requested_mine = (request.args.get("mine") or "").strip()
-    redirect_staff = requested_staff if requested_staff in {"Alle", "Ute", "Jessi"} else ((row["staff_name"] or "").strip() or "Alle")
+    active_staff = get_staff_options(db)
+    redirect_staff = requested_staff if requested_staff in {"Alle", *active_staff} else ((row["staff_name"] or "").strip() if (row["staff_name"] or "").strip() in active_staff else "Alle")
     redirect_date = requested_date or str(row["appointment_at"] or "")[:10] or datetime.now().date().isoformat()
     redirect_mine = 1 if requested_mine.lower() in {"1", "true", "yes", "on"} else (0 if is_admin_world_session() or redirect_staff == "Alle" else 1)
 
@@ -7233,7 +7258,7 @@ def public_appointment_context(appointment):
     staff_name = ((appointment["staff_name"] if "staff_name" in appointment.keys() else "") or "").strip()
     return {
         "when": f"{weekday_name_de(dt_value.date())}, {dt_value.day}. {month_name_de(dt_value.month)} {dt_value.year} um {dt_value.strftime('%H:%M')} Uhr",
-        "staff": staff_name if staff_name in {"Jessi", "Ute"} else "",
+        "staff": staff_display_name(staff_name) if staff_name else "",
         "service": appointment_service_label(appointment, include_notes=False),
     }
 
@@ -7245,12 +7270,12 @@ def internal_appointment_context(appointment):
     if not dt_value:
         return None
     staff_name = ((appointment["staff_name"] if "staff_name" in appointment.keys() else "") or "").strip()
-    staff_filter = staff_name if staff_name in {"Jessi", "Ute"} else "Alle"
+    staff_filter = staff_name if staff_name in get_staff_options() else "Alle"
     return {
         "id": appointment["id"],
         "date": dt_value.strftime("%d.%m.%Y"),
         "time": dt_value.strftime("%H:%M"),
-        "staff": staff_name if staff_name in {"Jessi", "Ute"} else "nicht festgelegt",
+        "staff": staff_display_name(staff_name) if staff_name else "nicht festgelegt",
         "service": appointment_service_label(appointment, include_notes=True) or "Termin",
         "calendar_url": url_for("calendar_view", view="day", date=dt_value.date().isoformat(), staff=staff_filter, mine=0 if is_admin_world_session() else 1),
     }
@@ -7276,7 +7301,8 @@ def _calendar_event_dict(appt):
         "time_short": time_short,
         "status": status,
         "status_class": status.lower().replace(" ", "-"),
-        "staff_name": appt["staff_name"] or "Ute",
+        "staff_name": appt["staff_name"] or get_default_staff(),
+        "staff_label": staff_display_name(appt["staff_name"], default=get_default_staff()),
         "firstname": appt["_firstname"],
         "lastname": appt["_name"],
         "customer_name": f"{appt['_firstname'] or ''} {appt['_name'] or ''}".strip(),
@@ -7303,8 +7329,8 @@ def _fetch_calendar_appointments(start_dt, end_dt, staff="Alle"):
     params = [start_dt.isoformat(timespec="minutes"), end_dt.isoformat(timespec="minutes")]
 
     if staff and staff != "Alle":
-        query += " AND COALESCE(a.staff_name, 'Ute') = ?"
-        params.append(staff)
+        query += " AND COALESCE(a.staff_name, ?) = ?"
+        params.extend([get_default_staff(db), staff])
 
     query += " ORDER BY a.appointment_at ASC"
     return db.execute(query, tuple(params)).fetchall()
@@ -7415,7 +7441,7 @@ def appointments_hub():
         parsed = _parse_dt_safe(at_raw)
         day = parsed.date().isoformat() if parsed else parse_iso_date(request.args.get("date")).isoformat()
         staff = (request.args.get("staff") or ("Alle" if is_admin_world_session() else default_staff_for_simple_mode(db))).strip()
-        if staff not in {"Alle", "Ute", "Jessi"}:
+        if staff not in {"Alle", *get_staff_options(db)}:
             staff = "Alle" if is_admin_world_session() else default_staff_for_simple_mode(db)
         return redirect(url_for("calendar_view", view="day", date=day, staff=staff, mine=0 if is_admin_world_session() else 1))
 
@@ -7637,40 +7663,40 @@ def calendar_view():
         staff_raw = own_staff
     if staff_raw == "Sven" and not is_admin_world:
         staff_raw = own_staff
-    if staff_raw not in {"Alle", "Ute", "Jessi"}:
+    active_booking_staff = staff_members_for_simple_mode(db)
+    if staff_raw not in ["Alle", *active_booking_staff]:
         staff_raw = "Alle" if is_admin_world else own_staff
 
     month_anchor = selected_date.replace(day=1)
     prev_month = (month_anchor - timedelta(days=1)).replace(day=1)
     next_month = (month_anchor + timedelta(days=32)).replace(day=1)
 
-    # Monatliche Marker (pro Tag, inkl. Ute/Jessi).
+    # Monatliche Marker zeigen nur aktive Mitarbeiterinnen. Historische Termine
+    # bleiben im Tagesbereich erhalten, erzeugen aber keine aktive Team-Spalte.
     month_start = month_anchor
     month_end = (month_anchor + timedelta(days=32)).replace(day=1)
     month_rows = db.execute(
         """
         SELECT substr(appointment_at, 1, 10) AS day_key,
-               COALESCE(staff_name, 'Ute') AS staff_name,
+               COALESCE(staff_name, ?) AS staff_name,
                COUNT(*) AS cnt
         FROM appointments
         WHERE appointment_at >= ? AND appointment_at < ?
-        GROUP BY substr(appointment_at, 1, 10), COALESCE(staff_name, 'Ute')
+        GROUP BY substr(appointment_at, 1, 10), COALESCE(staff_name, ?)
         """,
-        (month_start.isoformat(), month_end.isoformat()),
+        (get_default_staff(db), month_start.isoformat(), month_end.isoformat(), get_default_staff(db)),
     ).fetchall()
     month_markers = {}
     for row in month_rows:
         day_key = (row["day_key"] or "").strip()
         if not day_key:
             continue
-        month_markers.setdefault(day_key, {"total": 0, "ute": 0, "jessi": 0})
+        month_markers.setdefault(day_key, {"total": 0, "active": 0})
         count = int(row["cnt"] or 0)
         month_markers[day_key]["total"] += count
         staff_key = (row["staff_name"] or "").strip().lower()
-        if staff_key == "ute":
-            month_markers[day_key]["ute"] += count
-        elif staff_key == "jessi":
-            month_markers[day_key]["jessi"] += count
+        if staff_key in {name.lower() for name in active_booking_staff}:
+            month_markers[day_key]["active"] += count
 
     # Monatsraster (Mo-So, 6 Wochen).
     start_cell = month_anchor - timedelta(days=month_anchor.weekday())
@@ -7678,7 +7704,7 @@ def calendar_view():
     for i in range(42):
         cell_date = start_cell + timedelta(days=i)
         key = cell_date.isoformat()
-        marker = month_markers.get(key, {"total": 0, "ute": 0, "jessi": 0})
+        marker = month_markers.get(key, {"total": 0, "active": 0})
         cells.append(
             {
                 "date": key,
@@ -7686,31 +7712,30 @@ def calendar_view():
                 "in_month": cell_date.month == month_anchor.month,
                 "is_today": cell_date == datetime.now().date(),
                 "count_total": marker["total"],
-                "count_ute": marker["ute"],
-                "count_jessi": marker["jessi"],
+                "count_active": marker["active"],
             }
         )
     month_weeks = [cells[i:i + 7] for i in range(0, 42, 7)]
 
-    # Tagesansicht mit Ute/Jessi-Spalten.
+    # Tagesansicht mit aktiven Team-Spalten und einer neutralen Alttermin-Spalte.
     day_items_all = appointments_for_day(selected_date, "Alle", limit=180, db=db)
-    col_ute = []
-    col_jessi = []
+    day_by_staff = {member: [] for member in active_booking_staff}
+    day_legacy = []
     col_general = []
     for item in day_items_all:
         staff_name = (item.get("staff_name") or "").strip()
-        if staff_name == "Ute":
-            col_ute.append(item)
-        elif staff_name == "Jessi":
-            col_jessi.append(item)
+        if staff_name in day_by_staff:
+            day_by_staff[staff_name].append(item)
+        elif staff_name in RETIRED_STAFF_NAMES:
+            day_legacy.append(item)
         else:
             col_general.append(item)
-    if staff_raw == "Ute":
-        visible_columns = ["Ute"]
-    elif staff_raw == "Jessi":
-        visible_columns = ["Jessi"]
+    if staff_raw in day_by_staff:
+        visible_columns = [staff_raw]
     else:
-        visible_columns = ["Ute", "Jessi"]
+        visible_columns = list(day_by_staff)
+        if day_legacy:
+            visible_columns.append("Bestehende Termine")
         if col_general:
             visible_columns.append("Allgemein")
 
@@ -7747,12 +7772,12 @@ def calendar_view():
         visible_columns=visible_columns,
         own_staff=own_staff,
         opening_label=opening_label,
-        day_ute=col_ute,
-        day_jessi=col_jessi,
+        active_booking_staff=active_booking_staff,
+        day_by_staff=day_by_staff,
+        day_legacy=day_legacy,
         time_slots=time_slots,
         service_presets=SERVICE_PRESETS,
-        free_slots_ute=quick_free_slots_for_staff(selected_date, "Ute"),
-        free_slots_jessi=quick_free_slots_for_staff(selected_date, "Jessi"),
+        free_slots_by_staff={name: quick_free_slots_for_staff(selected_date, name) for name in active_booking_staff},
         day_general=col_general,
     )
 
@@ -7765,13 +7790,13 @@ def appointments_feed():
 
     query = """
         SELECT a.id, a.title, a.appointment_at, a.created_at, a.updated_at, a.staff_name, a.status,
-               COALESCE(NULLIF(a.created_by, ''), COALESCE(a.staff_name, 'Ute')) AS created_by,
+               COALESCE(NULLIF(a.created_by, ''), COALESCE(a.staff_name, ?)) AS created_by,
                COALESCE(NULLIF(a.manual_firstname, ''), c._firstname) AS _firstname,
                COALESCE(NULLIF(a.manual_lastname, ''), c._name) AS _name
         FROM appointments a
         JOIN _Customers c ON c._id = a.customer_id
     """
-    params = []
+    params = [get_default_staff(db)]
     if since:
         query += " WHERE COALESCE(a.updated_at, a.created_at) > ?"
         params.append(since)
@@ -7795,7 +7820,7 @@ def appointments_feed():
             "status": row["status"] or "geplant",
             "created_at": row["created_at"] or "",
             "updated_at": row["updated_at"] or row["created_at"] or "",
-            "created_by": row["created_by"] or (row["staff_name"] or DEFAULT_STAFF),
+            "created_by": staff_display_name(row["created_by"], default=DEFAULT_STAFF),
         })
 
     return {"ok": True, "items": items, "server_time": datetime.now().isoformat(timespec="seconds")}
@@ -7962,6 +7987,8 @@ def staff_management():
 
         if not staff_name:
             flash("Bitte einen Mitarbeiternamen eintragen.")
+        elif staff_name in RETIRED_STAFF_NAMES:
+            flash("Dieser Name ist als ehemalige Mitarbeiterin hinterlegt und kann nicht mehr aktiviert werden.")
         elif not username:
             flash("Bitte einen Benutzernamen eintragen.")
         else:
@@ -7972,7 +7999,7 @@ def staff_management():
             elif staff_row and staff_row["id"] != current_id:
                 flash("Dieser Mitarbeitername ist schon vergeben.")
             elif current_id:
-                sql = "UPDATE staff_users SET username = ?, display_name = ?, staff_name = ?"
+                sql = "UPDATE staff_users SET username = ?, display_name = ?, staff_name = ?, is_active = 1"
                 params = [username, display_name or staff_name, staff_name]
                 if password:
                     sql += ", password = ?"
@@ -7985,8 +8012,8 @@ def staff_management():
             else:
                 db.execute(
                     """
-                    INSERT INTO staff_users(username, password, display_name, staff_name, created_at)
-                    VALUES (?, ?, ?, ?, ?)
+                    INSERT INTO staff_users(username, password, display_name, staff_name, is_active, created_at)
+                    VALUES (?, ?, ?, ?, 1, ?)
                     """,
                     (username, hash_password(password) if password else "", display_name or staff_name, staff_name, datetime.now().isoformat(timespec="seconds")),
                 )
@@ -7999,6 +8026,7 @@ def staff_management():
         SELECT id, username, display_name, staff_name, created_at,
                CASE WHEN COALESCE(password, '') <> '' THEN 1 ELSE 0 END AS has_password
         FROM staff_users
+        WHERE COALESCE(is_active, 1) = 1
         ORDER BY created_at ASC, id ASC
         """
     ).fetchall()
@@ -8225,6 +8253,11 @@ def format_phone_href(value):
     return phone_href(value)
 
 
+@app.template_filter("staff_label")
+def format_staff_label(value):
+    return staff_display_name(value)
+
+
 @app.context_processor
 def inject_globals():
     ui_world = current_ui_world()
@@ -8244,6 +8277,7 @@ def inject_globals():
         "customer_full_name": customer_full_name,
         "customer_lifecycle_label": customer_lifecycle_label,
         "customer_is_archived_row": customer_is_archived_row,
+        "staff_display_name": staff_display_name,
         "whatsapp_link": whatsapp_link,
         "communication_template_text": communication_template_text,
         "communication_template_catalog": COMMUNICATION_TEMPLATE_CATALOG,
@@ -8569,8 +8603,8 @@ def merge_database_from_upload(uploaded_file):
                         row["reminder_sent_at"] if "reminder_sent_at" in row_keys else None,
                         row["created_at"] if "created_at" in row_keys else datetime.now().isoformat(timespec="seconds"),
                         row["status"] if "status" in row_keys and row["status"] else "geplant",
-                        row["staff_name"] if "staff_name" in row_keys and row["staff_name"] else "Ute",
-                        row["created_by"] if "created_by" in row_keys and row["created_by"] else (row["staff_name"] if "staff_name" in row_keys and row["staff_name"] else "Ute"),
+                        row["staff_name"] if "staff_name" in row_keys and row["staff_name"] else DEFAULT_STAFF,
+                        row["created_by"] if "created_by" in row_keys and row["created_by"] else (row["staff_name"] if "staff_name" in row_keys and row["staff_name"] else DEFAULT_STAFF),
                         row["updated_at"] if "updated_at" in row_keys and row["updated_at"] else (row["created_at"] if "created_at" in row_keys else datetime.now().isoformat(timespec="seconds")),
                         row["manual_firstname"] if "manual_firstname" in row_keys else "",
                         row["manual_lastname"] if "manual_lastname" in row_keys else "",

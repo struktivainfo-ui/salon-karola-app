@@ -78,7 +78,7 @@
       {% for appt in appointments %}
       <div class="simple-list-card" id="appointment-{{ appt['id'] }}">
         <strong>{{ appt['appointment_at']|dt }}</strong>
-        <span>{{ appt['service_summary'] or appt['title'] or 'Termin' }} - {{ appt['staff_name'] or simple_default_staff }}</span>
+        <span>{{ appt['service_summary'] or appt['title'] or 'Termin' }} - {{ (appt['staff_name'] or simple_default_staff)|staff_label }}</span>
       </div>
       {% else %}
       <div class="simple-empty">Bisher sind keine Termine gespeichert.</div>

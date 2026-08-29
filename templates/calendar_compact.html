@@ -17,16 +17,16 @@
 
   <div class="sk-filter-row sk-filter-row-primary">
     <a class="sk-chip {% if staff_filter == 'Alle' %}active{% endif %}" href="{{ url_for('calendar_view', view=view, mode=calendar_mode, date=selected_date if view == 'day' else today_date, staff='Alle', mine=0) }}">Alle</a>
-    <a class="sk-chip {% if staff_filter == 'Ute' %}active{% endif %}" href="{{ url_for('calendar_view', view=view, mode=calendar_mode, date=selected_date if view == 'day' else today_date, staff='Ute', mine=1 if not is_admin_world else 0) }}">Ute</a>
-    <a class="sk-chip {% if staff_filter == 'Jessi' %}active{% endif %}" href="{{ url_for('calendar_view', view=view, mode=calendar_mode, date=selected_date if view == 'day' else today_date, staff='Jessi', mine=1 if not is_admin_world else 0) }}">Jessi</a>
+    {% for member in active_booking_staff %}
+    <a class="sk-chip {% if staff_filter == member %}active{% endif %}" href="{{ url_for('calendar_view', view=view, mode=calendar_mode, date=selected_date if view == 'day' else today_date, staff=member, mine=1 if not is_admin_world else 0) }}">{{ member }}</a>
+    {% endfor %}
   </div>
 
   {% if view != 'day' %}
   <div class="sk-month-toolbar">
     <a class="sk-btn sk-btn-primary" href="{{ url_for('calendar_view', view='day', mode='book', date=today_date, staff=staff_filter, mine=1 if not is_admin_world and staff_filter != 'Alle' else 0) }}">Neuer Termin</a>
     <div class="sk-month-legend">
-      <span><span class="dot-ute"></span> Ute</span>
-      <span><span class="dot-jessi"></span> Jessi</span>
+      {% for member in active_booking_staff %}<span><span class="dot-jessi"></span> {{ member }}</span>{% endfor %}
       <span><strong>Zahl</strong> Termine am Tag</span>
     </div>
   </div>
@@ -39,8 +39,7 @@
         <span class="sk-day-num">{{ cell.day }}</span>
         {% if cell.count_total > 0 %}
         <span class="sk-day-dotline">
-          {% if cell.count_ute > 0 %}<span class="dot-ute" title="Ute: {{ cell.count_ute }}"></span>{% endif %}
-          {% if cell.count_jessi > 0 %}<span class="dot-jessi" title="Jessi: {{ cell.count_jessi }}"></span>{% endif %}
+          {% if cell.count_active > 0 %}<span class="dot-jessi" title="Aktive Termine: {{ cell.count_active }}"></span>{% endif %}
           <span class="sk-day-count">{{ cell.count_total }}</span>
         </span>
         {% else %}
@@ -65,18 +64,18 @@
   </section>
 
   <section class="sk-day-summary-grid">
-    {% if 'Ute' in visible_columns %}
+    {% for member in active_booking_staff if member in visible_columns %}
     <article class="sk-day-summary-card">
-      <strong>Ute</strong>
-      <span>{{ day_ute|length }} Termine</span>
-      <small>{% if free_slots_ute %}Freie Startzeiten: {{ free_slots_ute|join(', ') }}{% else %}Keine freie Schnellzeit gefunden{% endif %}</small>
+      <strong>{{ member }}</strong>
+      <span>{{ day_by_staff[member]|length }} Termine</span>
+      <small>{% if free_slots_by_staff[member] %}Freie Startzeiten: {{ free_slots_by_staff[member]|join(', ') }}{% else %}Keine freie Schnellzeit gefunden{% endif %}</small>
     </article>
-    {% endif %}
-    {% if 'Jessi' in visible_columns %}
+    {% endfor %}
+    {% if 'Bestehende Termine' in visible_columns %}
     <article class="sk-day-summary-card">
-      <strong>Jessi</strong>
-      <span>{{ day_jessi|length }} Termine</span>
-      <small>{% if free_slots_jessi %}Freie Startzeiten: {{ free_slots_jessi|join(', ') }}{% else %}Keine freie Schnellzeit gefunden{% endif %}</small>
+      <strong>Bestehende Termine</strong>
+      <span>{{ day_legacy|length }} Termine</span>
+      <small>Bitte bei Bedarf neu zuordnen.</small>
     </article>
     {% endif %}
     {% if 'Allgemein' in visible_columns %}
@@ -89,16 +88,16 @@
   </section>
 
   <section class="sk-columns">
-    {% if 'Ute' in visible_columns %}
-    <article class="sk-col col-ute">
-      <header>Ute <span>{{ day_ute|length }}</span></header>
+    {% for member in active_booking_staff if member in visible_columns %}
+    <article class="sk-col col-jessi">
+      <header>{{ member }} <span>{{ day_by_staff[member]|length }}</span></header>
       <div class="sk-col-body">
-        {% for item in day_ute %}
+        {% for item in day_by_staff[member] %}
         <article class="sk-appt-card">
-          <button class="sk-appt-open js-open-detail" data-id="{{ item.id }}" data-time="{{ item.time_label }}" data-customer="{{ item.customer_name }}" data-service="{{ item.service_label }}" data-staff="{{ item.staff_name }}" data-notes="{{ item.notes_short }}" data-status="{{ item.status }}" data-call="{{ item.call_url }}" data-wa="{{ item.whatsapp_url }}" data-edit="{{ item.edit_url }}">
+          <button class="sk-appt-open js-open-detail" data-id="{{ item.id }}" data-time="{{ item.time_label }}" data-customer="{{ item.customer_name }}" data-service="{{ item.service_label }}" data-staff="{{ item.staff_label }}" data-notes="{{ item.notes_short }}" data-status="{{ item.status }}" data-call="{{ item.call_url }}" data-wa="{{ item.whatsapp_url }}" data-edit="{{ item.edit_url }}">
             <div class="sk-appt-top">
               <strong>{{ item.time_label }}</strong>
-              <span class="sk-appt-badge">{{ item.staff_name }}</span>
+              <span class="sk-appt-badge">{{ item.staff_label }}</span>
             </div>
             <h3>{{ item.customer_name }}</h3>
             <p>{{ item.service_label }}</p>
@@ -106,7 +105,7 @@
           </button>
           <div class="sk-appt-actions">
             <a class="sk-btn" href="{{ item.edit_url }}">Bearbeiten</a>
-            <button type="button" class="sk-btn js-open-move" data-id="{{ item.id }}" data-time="{{ item.time_label }}" data-customer="{{ item.customer_name }}" data-service="{{ item.service_label }}" data-staff="{{ item.staff_name }}" data-notes="{{ item.notes_short }}" data-status="{{ item.status }}" data-call="{{ item.call_url }}" data-wa="{{ item.whatsapp_url }}" data-edit="{{ item.edit_url }}">Verschieben</button>
+            <button type="button" class="sk-btn js-open-move" data-id="{{ item.id }}" data-time="{{ item.time_label }}" data-customer="{{ item.customer_name }}" data-service="{{ item.service_label }}" data-staff="{{ member }}" data-notes="{{ item.notes_short }}" data-status="{{ item.status }}" data-call="{{ item.call_url }}" data-wa="{{ item.whatsapp_url }}" data-edit="{{ item.edit_url }}">Verschieben</button>
             {% if item.whatsapp_url %}<a class="sk-btn sk-btn-primary" href="{{ item.whatsapp_url }}" target="_blank" rel="noopener">WhatsApp</a>{% else %}<span class="sk-btn sk-btn-disabled">WhatsApp fehlt</span>{% endif %}
           </div>
         </article>
@@ -115,32 +114,21 @@
         {% endfor %}
       </div>
     </article>
-    {% endif %}
+    {% endfor %}
 
-    {% if 'Jessi' in visible_columns %}
-    <article class="sk-col col-jessi">
-      <header>Jessi <span>{{ day_jessi|length }}</span></header>
+    {% if 'Bestehende Termine' in visible_columns %}
+    <article class="sk-col">
+      <header>Bestehende Termine <span>{{ day_legacy|length }}</span></header>
       <div class="sk-col-body">
-        {% for item in day_jessi %}
+        {% for item in day_legacy %}
         <article class="sk-appt-card">
-          <button class="sk-appt-open js-open-detail" data-id="{{ item.id }}" data-time="{{ item.time_label }}" data-customer="{{ item.customer_name }}" data-service="{{ item.service_label }}" data-staff="{{ item.staff_name }}" data-notes="{{ item.notes_short }}" data-status="{{ item.status }}" data-call="{{ item.call_url }}" data-wa="{{ item.whatsapp_url }}" data-edit="{{ item.edit_url }}">
-            <div class="sk-appt-top">
-              <strong>{{ item.time_label }}</strong>
-              <span class="sk-appt-badge">{{ item.staff_name }}</span>
-            </div>
-            <h3>{{ item.customer_name }}</h3>
-            <p>{{ item.service_label }}</p>
-            {% if item.notes_short %}<small>{{ item.notes_short }}</small>{% endif %}
+          <button class="sk-appt-open js-open-detail" data-id="{{ item.id }}" data-time="{{ item.time_label }}" data-customer="{{ item.customer_name }}" data-service="{{ item.service_label }}" data-staff="{{ item.staff_label }}" data-notes="{{ item.notes_short }}" data-status="{{ item.status }}" data-call="{{ item.call_url }}" data-wa="{{ item.whatsapp_url }}" data-edit="{{ item.edit_url }}">
+            <div class="sk-appt-top"><strong>{{ item.time_label }}</strong><span class="sk-appt-badge">{{ item.staff_label }}</span></div>
+            <h3>{{ item.customer_name }}</h3><p>{{ item.service_label }}</p>
           </button>
-          <div class="sk-appt-actions">
-            <a class="sk-btn" href="{{ item.edit_url }}">Bearbeiten</a>
-            <button type="button" class="sk-btn js-open-move" data-id="{{ item.id }}" data-time="{{ item.time_label }}" data-customer="{{ item.customer_name }}" data-service="{{ item.service_label }}" data-staff="{{ item.staff_name }}" data-notes="{{ item.notes_short }}" data-status="{{ item.status }}" data-call="{{ item.call_url }}" data-wa="{{ item.whatsapp_url }}" data-edit="{{ item.edit_url }}">Verschieben</button>
-            {% if item.whatsapp_url %}<a class="sk-btn sk-btn-primary" href="{{ item.whatsapp_url }}" target="_blank" rel="noopener">WhatsApp</a>{% else %}<span class="sk-btn sk-btn-disabled">WhatsApp fehlt</span>{% endif %}
-          </div>
+          <div class="sk-appt-actions"><a class="sk-btn" href="{{ item.edit_url }}">Neu zuordnen</a></div>
         </article>
-        {% else %}
-        <div class="sk-empty">Keine Termine.</div>
-        {% endfor %}
+        {% else %}<div class="sk-empty">Keine bestehenden Termine.</div>{% endfor %}
       </div>
     </article>
     {% endif %}
@@ -151,10 +139,10 @@
       <div class="sk-col-body">
         {% for item in day_general %}
         <article class="sk-appt-card">
-          <button class="sk-appt-open js-open-detail" data-id="{{ item.id }}" data-time="{{ item.time_label }}" data-customer="{{ item.customer_name }}" data-service="{{ item.service_label }}" data-staff="{{ item.staff_name }}" data-notes="{{ item.notes_short }}" data-status="{{ item.status }}" data-call="{{ item.call_url }}" data-wa="{{ item.whatsapp_url }}" data-edit="{{ item.edit_url }}">
+          <button class="sk-appt-open js-open-detail" data-id="{{ item.id }}" data-time="{{ item.time_label }}" data-customer="{{ item.customer_name }}" data-service="{{ item.service_label }}" data-staff="{{ item.staff_label }}" data-notes="{{ item.notes_short }}" data-status="{{ item.status }}" data-call="{{ item.call_url }}" data-wa="{{ item.whatsapp_url }}" data-edit="{{ item.edit_url }}">
             <div class="sk-appt-top">
               <strong>{{ item.time_label }}</strong>
-              <span class="sk-appt-badge">{{ item.staff_name or 'Allgemein' }}</span>
+              <span class="sk-appt-badge">{{ item.staff_label or 'Allgemein' }}</span>
             </div>
             <h3>{{ item.customer_name }}</h3>
             <p>{{ item.service_label }}</p>
@@ -176,12 +164,9 @@
     <h3>Freie Schnellzeiten</h3>
     <div class="sk-slot-grid-inner">
       {% for slot in time_slots[:18] %}
-      {% if staff_filter in ['Alle', 'Ute'] %}
-      <button type="button" class="sk-slot-btn js-new-slot" data-time="{{ slot }}" data-staff="Ute">{{ slot }} - Ute</button>
-      {% endif %}
-      {% if staff_filter in ['Alle', 'Jessi'] %}
-      <button type="button" class="sk-slot-btn js-new-slot" data-time="{{ slot }}" data-staff="Jessi">{{ slot }} - Jessi</button>
-      {% endif %}
+      {% for member in active_booking_staff if staff_filter in ['Alle', member] %}
+      <button type="button" class="sk-slot-btn js-new-slot" data-time="{{ slot }}" data-staff="{{ member }}">{{ slot }} - {{ member }}</button>
+      {% endfor %}
       {% endfor %}
     </div>
   </section>
@@ -192,7 +177,7 @@
   <div class="sk-modal-box">
     <header><h3>Termin erstellen</h3><button type="button" id="closeApptModal">X</button></header>
     <div class="sk-modal-body">
-      <div class="row"><label>Mitarbeiterin</label><select id="staffName"><option>Ute</option><option>Jessi</option></select></div>
+      <div class="row"><label>Mitarbeiterin</label><select id="staffName">{% for member in active_booking_staff %}<option value="{{ member }}">{{ member }}</option>{% endfor %}</select></div>
       <div class="row"><label>Uhrzeit</label><input id="apptTime" type="time" value="09:00"></div>
       <div class="row"><label>Kunde</label><input id="customerSearch" type="text" placeholder="Name oder Telefon"></div>
       <div class="sk-results" id="customerResults"></div>
@@ -238,7 +223,7 @@
       <div id="moveFields" hidden>
         <div class="row"><label>Neues Datum</label><input id="moveDate" type="date" value="{{ selected_date }}"></div>
         <div class="row"><label>Neue Uhrzeit</label><input id="moveTime" type="time"></div>
-        <div class="row"><label>Mitarbeiterin</label><select id="moveStaff"><option>Ute</option><option>Jessi</option></select></div>
+        <div class="row"><label>Mitarbeiterin</label><select id="moveStaff">{% for member in active_booking_staff %}<option value="{{ member }}">{{ member }}</option>{% endfor %}</select></div>
         <div class="row"><button type="button" class="sk-btn sk-btn-primary" id="moveSaveBtn">Verschieben speichern</button></div>
         <p id="moveMsg" class="sk-msg"></p>
       </div>
@@ -313,7 +298,7 @@
     moveFields.hidden = false;
     if (moveDate) moveDate.value = selectedDate;
     if (moveTime) moveTime.value = (data.time || "").slice(0, 5);
-    if (moveStaff) moveStaff.value = data.staff || "Ute";
+    if (moveStaff) moveStaff.value = data.staff || {{ (active_booking_staff[0] if active_booking_staff else default_staff)|tojson }};
     if (moveMsg) moveMsg.textContent = "";
   }
 
@@ -419,7 +404,7 @@
     if (!saveBtn) return;
     saveBtn.disabled = true;
     msg.textContent = "";
-    const staffName = document.getElementById("staffName")?.value || "Ute";
+    const staffName = document.getElementById("staffName")?.value || {{ (active_booking_staff[0] if active_booking_staff else default_staff)|tojson }};
     const time = document.getElementById("apptTime")?.value || "";
     const manualName = document.getElementById("manualName")?.value?.trim() || "";
     const manualPhone = document.getElementById("manualPhone")?.value?.trim() || "";

@@ -71,7 +71,7 @@
     <section class="card split-day-card premium-split-card">
       <div class="row-between wrap-mobile split-day-card-head">
         <div>
-          <h3>{{ staff_name }}</h3>
+          <h3>{{ staff_name|staff_label }}</h3>
           <div class="helper-text">{{ staff_day['timeline']['open_label'] }}</div>
         </div>
         <span class="badge">{{ staff_day['items']|length }} Termine</span>
@@ -120,7 +120,7 @@
       <div class="day-slot-content">
         {% for appt in slot['items'] %}
         <a class="day-slot-item mobile-summary-{{ appt['status_class'] }}" href="{{ url_for('customer_detail', customer_id=appt['customer_id']) }}">
-          <strong>{{ appt['customer_name'] }}</strong> · {{ appt['title'] }} · {{ appt['staff_name'] }}
+          <strong>{{ appt['customer_name'] }}</strong> · {{ appt['title'] }} · {{ appt['staff_name']|staff_label }}
         </a>
         {% else %}
         <div class="day-slot-empty">frei</div>
@@ -153,7 +153,7 @@
         <a class="week-event week-event-{{ appt['status_class'] }}" href="{{ url_for('customer_detail', customer_id=appt['customer_id']) }}">
           <div class="week-event-time">{{ appt['appointment_at']|dt }}</div>
           <div class="week-event-title">{{ appt['firstname'] }} {{ appt['lastname'] }}</div>
-          <div class="week-event-meta">{{ appt['title'] }} - {{ appt['staff_name'] }}</div>
+          <div class="week-event-meta">{{ appt['title'] }} - {{ appt['staff_name']|staff_label }}</div>
         </a>
         {% else %}
         <div class="week-empty">Keine Termine</div>
@@ -182,7 +182,7 @@
         <div class="month-cell-items">
           {% for appt in cell['items'][:3] %}
           <a class="month-item month-item-{{ appt['status_class'] }}" href="{{ url_for('customer_detail', customer_id=appt['customer_id']) }}">
-            {{ appt['time_short'] }} {{ appt['firstname'] }} {{ appt['lastname'] }} - {{ appt['staff_name'] }}
+            {{ appt['time_short'] }} {{ appt['firstname'] }} {{ appt['lastname'] }} - {{ appt['staff_name']|staff_label }}
           </a>
           {% endfor %}
           {% if cell['items']|length > 3 %}

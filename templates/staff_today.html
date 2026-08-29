@@ -45,14 +45,18 @@
         <strong>Gesamt</strong>
         <span>{{ count_total }} Termine</span>
       </div>
+      {% for member, count in active_staff_counts.items() %}
       <div>
-        <strong>Ute</strong>
-        <span>{{ count_ute }} Termine</span>
+        <strong>{{ member }}</strong>
+        <span>{{ count }} Termine</span>
       </div>
+      {% endfor %}
+      {% if count_legacy %}
       <div>
-        <strong>Jessi</strong>
-        <span>{{ count_jessi }} Termine</span>
+        <strong>Bestehende Termine</strong>
+        <span>{{ count_legacy }} Termine</span>
       </div>
+      {% endif %}
       <div>
         <strong>Ohne Zuordnung</strong>
         <span>{{ count_general }} Termine</span>
@@ -74,14 +78,12 @@
         <a class="simple-inline-link" href="{{ url_for('calendar_view', view='day', date=selected_date, staff=staff if not mine_mode else own_staff, mine=1 if mine_mode else 0) }}">Tag im Kalender</a>
       </div>
       <div class="simple-compact-list">
+        {% for member, slots in active_free_slots.items() %}
         <div class="simple-list-card">
-          <strong>Ute frei</strong>
-          <span>{% if free_slots_ute %}{{ free_slots_ute[:3]|join(', ') }}{% else %}Keine freie Schnellzeit{% endif %}</span>
+          <strong>{{ member }} frei</strong>
+          <span>{% if slots %}{{ slots[:3]|join(', ') }}{% else %}Keine freie Schnellzeit{% endif %}</span>
         </div>
-        <div class="simple-list-card">
-          <strong>Jessi frei</strong>
-          <span>{% if free_slots_jessi %}{{ free_slots_jessi[:3]|join(', ') }}{% else %}Keine freie Schnellzeit{% endif %}</span>
-        </div>
+        {% endfor %}
         <div class="simple-list-card">
           <strong>Ohne Zuordnung</strong>
           <span>{% if count_general %}{{ count_general }} Termin(e) bitte kurz pruefen{% else %}Alles sauber zugeordnet{% endif %}</span>
@@ -138,7 +140,7 @@
           data-time="{{ item.time_label }}"
           data-customer="{{ item.customer_name }}"
           data-service="{{ item.service_label }}"
-          data-staff="{{ item.staff_name }}"
+          data-staff="{{ item.staff_label }}"
           data-status="{{ item.status or 'geplant' }}"
           data-notes="{{ item.notes_short or '' }}"
           data-call="{{ item.call_url or '' }}"
@@ -151,7 +153,7 @@
               <h2>{{ item.customer_name }}</h2>
             </div>
             <div class="simple-card-badges">
-              <span class="simple-status-pill">{{ item.staff_name or section["title"] }}</span>
+              <span class="simple-status-pill">{{ item.staff_label or section["title"] }}</span>
               <span class="simple-status-pill simple-status-muted">{{ item.status or 'geplant' }}</span>
             </div>
           </div>
