@@ -14,6 +14,37 @@
     </div>
   </section>
 
+  <section class="premium-panel premium-space-top">
+    <div class="row-between wrap-mobile">
+      <div>
+        <div class="premium-panel-kicker">Terminbot</div>
+        <h2>Offene Terminanfragen</h2>
+        <p class="premium-help-text">Diese Anfragen wurden noch nicht als Termin gespeichert. Bitte im Kalender prüfen und erst danach verbindlich anlegen.</p>
+      </div>
+      <span class="premium-badge">{{ bot_requests|length }} offen</span>
+    </div>
+    <div class="list-stack premium-space-top">
+      {% for item in bot_requests %}
+      <article class="premium-list-item">
+        <div class="row-between wrap-mobile">
+          <strong>{{ item['requested_date']|dt }} · {{ item['requested_time'] }} Uhr</strong>
+          <span class="premium-badge">{{ item['staff_name']|staff_label }}</span>
+        </div>
+        <div class="premium-list-sub">{{ item['sender_name'] or 'WhatsApp-Kontakt' }} · {{ item['sender_phone'] }}</div>
+        <div class="premium-button-row compact premium-space-top">
+          <a class="premium-button secondary" href="{{ url_for('calendar_view', view='day', date=item['requested_date'], staff=item['staff_name']) }}">Im Kalender prüfen</a>
+          {% if is_admin %}
+          <form method="post" action="{{ url_for('whatsapp_booking_request_status', request_id=item['id']) }}" class="inline-form"><input type="hidden" name="status" value="erledigt"><button class="premium-button" type="submit">Erledigt</button></form>
+          <form method="post" action="{{ url_for('whatsapp_booking_request_status', request_id=item['id']) }}" class="inline-form"><input type="hidden" name="status" value="abgelehnt"><button class="premium-button secondary" type="submit">Ablehnen</button></form>
+          {% endif %}
+        </div>
+      </article>
+      {% else %}
+      <div class="premium-list-empty">Zurzeit liegen keine offenen Bot-Anfragen vor.</div>
+      {% endfor %}
+    </div>
+  </section>
+
   <section class="premium-panel">
     <form method="get" class="premium-form premium-form-grid premium-form-grid-2">
       <div class="form-group premium-form-group">

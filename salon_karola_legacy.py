@@ -1,5 +1,7 @@
 
 import csv
+import hashlib
+import hmac
 import io
 import os
 import re
@@ -1853,6 +1855,34 @@ def init_db():
         )
         conn.execute(
             """
+            CREATE TABLE IF NOT EXISTS whatsapp_bot_sessions (
+                sender_phone TEXT PRIMARY KEY,
+                state TEXT NOT NULL DEFAULT '',
+                requested_date TEXT DEFAULT '',
+                staff_name TEXT DEFAULT '',
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS whatsapp_booking_requests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                source_message_id TEXT UNIQUE,
+                sender_phone TEXT NOT NULL,
+                sender_name TEXT DEFAULT '',
+                requested_date TEXT NOT NULL,
+                requested_time TEXT NOT NULL,
+                staff_name TEXT DEFAULT '',
+                service_text TEXT DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'offen',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
             CREATE TABLE IF NOT EXISTS customer_tags (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 customer_id INTEGER NOT NULL,
@@ -2018,6 +2048,7 @@ def init_db():
         )
 
         conn.execute("CREATE INDEX IF NOT EXISTS idx_appointments_at ON appointments(appointment_at)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_whatsapp_booking_requests_status ON whatsapp_booking_requests(status, created_at DESC)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_appointments_staff_at ON appointments(staff_name, appointment_at)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_appointments_customer_at ON appointments(customer_id, appointment_at)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_customers_name ON _Customers(_name, _firstname)")
@@ -2212,8 +2243,10 @@ def sms_ready():
 
 def whatsapp_delivery_mode():
     requested = (os.getenv("WHATSAPP_PROVIDER") or "auto").strip().lower()
-    if requested in {"twilio", "none", "off", "disabled"}:
+    if requested in {"meta", "twilio", "none", "off", "disabled"}:
         return requested
+    if (os.getenv("WHATSAPP_ACCESS_TOKEN") or "").strip() and (os.getenv("WHATSAPP_PHONE_NUMBER_ID") or "").strip():
+        return "meta"
     if (os.getenv("TWILIO_ACCOUNT_SID") or "").strip() and (os.getenv("TWILIO_AUTH_TOKEN") or "").strip() and (os.getenv("TWILIO_WHATSAPP_FROM") or "").strip():
         return "twilio"
     return "none"
@@ -2221,6 +2254,12 @@ def whatsapp_delivery_mode():
 
 def whatsapp_ready():
     mode = whatsapp_delivery_mode()
+    if mode == "meta":
+        return bool(
+            (os.getenv("WHATSAPP_ACCESS_TOKEN") or "").strip()
+            and (os.getenv("WHATSAPP_PHONE_NUMBER_ID") or "").strip()
+            and (os.getenv("WHATSAPP_GRAPH_API_VERSION") or "").strip()
+        )
     if mode != "twilio":
         return False
     return bool(
@@ -2404,11 +2443,36 @@ def send_whatsapp_via_twilio(to_number, body):
         raise RuntimeError(f"Twilio WhatsApp Netzwerkfehler: {exc}") from exc
 
 
+def send_whatsapp_via_meta(to_number, body):
+    access_token = (os.getenv("WHATSAPP_ACCESS_TOKEN") or "").strip()
+    phone_number_id = (os.getenv("WHATSAPP_PHONE_NUMBER_ID") or "").strip()
+    graph_api_version = (os.getenv("WHATSAPP_GRAPH_API_VERSION") or "").strip()
+    normalized_to = normalized_phone_number(to_number)
+    if not access_token or not phone_number_id or not graph_api_version:
+        raise RuntimeError("WhatsApp Cloud API ist nicht vollständig konfiguriert.")
+    if not normalized_to:
+        raise RuntimeError("Es ist keine gültige Mobil- oder Telefonnummer für WhatsApp vorhanden.")
+    try:
+        response = requests.post(
+            f"https://graph.facebook.com/{graph_api_version}/{phone_number_id}/messages",
+            headers={"Authorization": f"Bearer {access_token}", "Content-Type": "application/json"},
+            json={"messaging_product": "whatsapp", "to": normalized_to, "type": "text", "text": {"body": body}},
+            timeout=30,
+        )
+        if response.status_code >= 400:
+            raise RuntimeError(f"WhatsApp Cloud API Fehler: HTTP {response.status_code} {response.text}")
+        return response.json()
+    except requests.exceptions.RequestException as exc:
+        raise RuntimeError(f"WhatsApp Cloud API Netzwerkfehler: {exc}") from exc
+
+
 def send_whatsapp(to_number, body):
     mode = whatsapp_delivery_mode()
+    if mode == "meta":
+        return send_whatsapp_via_meta(to_number, body)
     if mode == "twilio":
         return send_whatsapp_via_twilio(to_number, body)
-    raise RuntimeError("Kein WhatsApp-Provider konfiguriert. Bitte TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN und TWILIO_WHATSAPP_FROM setzen.")
+    raise RuntimeError("Kein WhatsApp-Provider konfiguriert.")
 
 
 # ---------- Utilities ----------
@@ -3559,6 +3623,142 @@ def quick_free_slots_for_staff(selected_date, staff_name, limit=6):
         if len(free_slots) >= limit:
             break
     return [slot for slot in free_slots if slot]
+
+
+def parse_whatsapp_bot_date(text):
+    try:
+        return datetime.fromisoformat((text or "").strip()).date()
+    except (TypeError, ValueError):
+        pass
+    match = re.search(r"\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b", text or "")
+    if not match:
+        return None
+    try:
+        selected_date = datetime(int(match.group(3)), int(match.group(2)), int(match.group(1))).date()
+    except ValueError:
+        return None
+    if selected_date < datetime.now().date():
+        return None
+    return selected_date
+
+
+def parse_whatsapp_bot_time(text):
+    match = re.search(r"\b([01]?\d|2[0-3]):([0-5]\d)\b", text or "")
+    if not match:
+        return ""
+    return f"{int(match.group(1)):02d}:{match.group(2)}"
+
+
+def whatsapp_bot_staff(db):
+    members = staff_members_for_simple_mode(db)
+    return members[0] if members else get_default_staff(db)
+
+
+def whatsapp_bot_available_slots(db, selected_date, staff_name):
+    return quick_free_slots_for_staff(selected_date, staff_name, limit=5)
+
+
+def whatsapp_bot_reply(db, sender_phone, sender_name, message_text, message_id=""):
+    text = (message_text or "").strip()
+    normalized_text = text.lower()
+    now = datetime.now().isoformat(timespec="seconds")
+    if normalized_text in {"hilfe", "start", "menü", "menu"}:
+        db.execute("DELETE FROM whatsapp_bot_sessions WHERE sender_phone = ?", (sender_phone,))
+        return "Hallo! Für eine Terminanfrage schreiben Sie bitte: Termin 18.09.2026"
+
+    session_row = db.execute(
+        "SELECT state, requested_date, staff_name FROM whatsapp_bot_sessions WHERE sender_phone = ?",
+        (sender_phone,),
+    ).fetchone()
+    if session_row and session_row["state"] == "warte_auf_uhrzeit":
+        requested_date = parse_whatsapp_bot_date(session_row["requested_date"])
+        staff_name = session_row["staff_name"] or whatsapp_bot_staff(db)
+        selected_time = parse_whatsapp_bot_time(text)
+        available_slots = whatsapp_bot_available_slots(db, requested_date, staff_name) if requested_date else []
+        if selected_time and selected_time in available_slots:
+            cursor = db.execute(
+                """
+                INSERT OR IGNORE INTO whatsapp_booking_requests(
+                    source_message_id, sender_phone, sender_name, requested_date, requested_time,
+                    staff_name, service_text, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, '', 'offen', ?, ?)
+                """,
+                (message_id or None, sender_phone, (sender_name or "").strip()[:120], requested_date.isoformat(), selected_time, staff_name, now, now),
+            )
+            db.execute("DELETE FROM whatsapp_bot_sessions WHERE sender_phone = ?", (sender_phone,))
+            if cursor.rowcount:
+                return f"Vielen Dank. Ihre Anfrage für {requested_date.strftime('%d.%m.%Y')} um {selected_time} Uhr ist beim Salon-Team eingegangen. Wir bestätigen sie schnellstmöglich."
+            return "Diese Anfrage ist bereits beim Salon-Team eingegangen."
+        slots_text = ", ".join(available_slots) or "leider keine passenden Zeiten"
+        return f"Diese Uhrzeit ist nicht mehr frei. Verfügbar sind: {slots_text}. Bitte antworten Sie nur mit einer Uhrzeit, z. B. 10:30."
+
+    selected_date = parse_whatsapp_bot_date(text)
+    if selected_date and ("termin" in normalized_text or "frei" in normalized_text or "uhr" not in normalized_text):
+        staff_name = whatsapp_bot_staff(db)
+        available_slots = whatsapp_bot_available_slots(db, selected_date, staff_name)
+        if not available_slots:
+            return f"Am {selected_date.strftime('%d.%m.%Y')} ist leider keine freie Zeit verfügbar. Bitte nennen Sie ein anderes Datum."
+        db.execute(
+            """
+            INSERT INTO whatsapp_bot_sessions(sender_phone, state, requested_date, staff_name, updated_at)
+            VALUES (?, 'warte_auf_uhrzeit', ?, ?, ?)
+            ON CONFLICT(sender_phone) DO UPDATE SET state = excluded.state, requested_date = excluded.requested_date,
+                staff_name = excluded.staff_name, updated_at = excluded.updated_at
+            """,
+            (sender_phone, selected_date.isoformat(), staff_name, now),
+        )
+        return f"Am {selected_date.strftime('%d.%m.%Y')} sind aktuell diese Zeiten frei: {', '.join(available_slots)}. Bitte antworten Sie mit Ihrer Wunschzeit."
+
+    return "Hallo! Gern nehmen wir Ihre Terminanfrage auf. Schreiben Sie bitte zum Beispiel: Termin 18.09.2026"
+
+
+def meta_webhook_messages(payload):
+    for entry in payload.get("entry") or []:
+        for change in entry.get("changes") or []:
+            value = change.get("value") or {}
+            contact_names = {
+                str(contact.get("wa_id") or ""): ((contact.get("profile") or {}).get("name") or "")
+                for contact in value.get("contacts") or []
+            }
+            for message in value.get("messages") or []:
+                if message.get("type") != "text":
+                    continue
+                sender_phone = str(message.get("from") or "").strip()
+                text = ((message.get("text") or {}).get("body") or "").strip()
+                if sender_phone and text:
+                    yield sender_phone, contact_names.get(sender_phone, ""), text, str(message.get("id") or "")
+
+
+def meta_webhook_signature_valid(raw_body):
+    app_secret = (os.getenv("WHATSAPP_APP_SECRET") or "").strip()
+    signature = (request.headers.get("X-Hub-Signature-256") or "").strip()
+    if not app_secret or not signature.startswith("sha256="):
+        return False
+    expected = "sha256=" + hmac.new(app_secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(signature, expected)
+
+
+@app.route("/webhooks/whatsapp", methods=["GET", "POST"])
+def whatsapp_bot_webhook():
+    verify_token = (os.getenv("WHATSAPP_VERIFY_TOKEN") or "").strip()
+    if request.method == "GET":
+        if verify_token and request.args.get("hub.mode") == "subscribe" and hmac.compare_digest(request.args.get("hub.verify_token") or "", verify_token):
+            return Response(request.args.get("hub.challenge") or "", status=200, mimetype="text/plain")
+        return Response("Ungültige WhatsApp-WebHook-Verifikation.", status=403, mimetype="text/plain")
+
+    raw_body = request.get_data(cache=True)
+    if not meta_webhook_signature_valid(raw_body):
+        return Response("Ungültige WhatsApp-WebHook-Signatur.", status=403, mimetype="text/plain")
+    payload = request.get_json(silent=True) or {}
+    db = get_db()
+    for sender_phone, sender_name, text, message_id in meta_webhook_messages(payload):
+        reply = whatsapp_bot_reply(db, sender_phone, sender_name, text, message_id)
+        try:
+            send_whatsapp_via_meta(sender_phone, reply)
+        except Exception as exc:
+            app.logger.warning("WhatsApp-Bot-Antwort konnte nicht versendet werden: %s", exc)
+    db.commit()
+    return jsonify({"ok": True})
 
 
 
@@ -8066,15 +8266,42 @@ def whatsapp_hub():
         cid = row["customer_id"]
         if cid not in next_appt_map:
             next_appt_map[cid] = row
+    bot_requests = db.execute(
+        """
+        SELECT *
+        FROM whatsapp_booking_requests
+        WHERE status = 'offen'
+        ORDER BY created_at ASC
+        LIMIT 100
+        """
+    ).fetchall()
 
     return render_template(
         "whatsapp.html",
         customers=customers,
         next_appt_map=next_appt_map,
+        bot_requests=bot_requests,
         q=q,
         current_endpoint="whatsapp_hub",
         app_version=APP_VERSION,
     )
+
+
+@app.route("/whatsapp/requests/<int:request_id>/status", methods=["POST"])
+@admin_required
+def whatsapp_booking_request_status(request_id):
+    next_status = (request.form.get("status") or "").strip().lower()
+    if next_status not in {"erledigt", "abgelehnt"}:
+        flash("Ungültiger Status für die WhatsApp-Anfrage.")
+        return redirect(url_for("whatsapp_hub"))
+    db = get_db()
+    db.execute(
+        "UPDATE whatsapp_booking_requests SET status = ?, updated_at = ? WHERE id = ? AND status = 'offen'",
+        (next_status, datetime.now().isoformat(timespec="seconds"), request_id),
+    )
+    db.commit()
+    flash("WhatsApp-Terminanfrage wurde aktualisiert.")
+    return redirect(url_for("whatsapp_hub"))
 
 
 @app.route("/api/templates/live")
