@@ -52,7 +52,7 @@
 
     <section class="booking" aria-label="Vorschau der Online-Terminanfrage">
       <div class="step">
-        <h2 class="step-title"><span class="number">01</span> Fuer wen ist der Termin?</h2>
+        <h2 class="step-title"><span class="number">01</span> Für wen ist der Termin?</h2>
         <div class="choices" id="categoryChoices">
           <button class="choice selected" type="button" data-category="damen">Damen</button>
           <button class="choice" type="button" data-category="herren">Herren</button>
@@ -72,11 +72,11 @@
         <div class="confirmation" id="previewConfirmation"><strong>So würde es aussehen:</strong> Deine Anfrage wird an Salon Karola geschickt. Erst nach persönlicher Prüfung wird daraus ein verbindlicher Termin.</div>
       </div>
       <div class="step callback" id="callbackStep">
-        <h2 class="step-title"><span class="number">03</span> Rueckruf anfragen</h2>
-        <p class="intro" style="margin:0 0 12px;">Fuer diese Leistung stimmen wir Dauer und Wunsch mit dir persoenlich ab.</p>
+        <h2 class="step-title"><span class="number">03</span> Rückruf anfragen</h2>
+        <p class="intro" style="margin:0 0 12px;">Für diese Leistung stimmen wir Dauer und Wunsch mit dir persönlich ab.</p>
         <div class="field-row"><div><label for="previewName">Name</label><input id="previewName" type="text" placeholder="Dein Name"></div><div><label for="previewPhone">Telefon</label><input id="previewPhone" type="tel" placeholder="Telefonnummer"></div></div>
-        <button class="submit" type="button" id="previewCallback" style="margin-top:16px;">Rueckruf anfragen</button>
-        <div class="confirmation" id="callbackConfirmation"><strong>So würde es aussehen:</strong> Das Team bekommt deinen Rueckrufwunsch und meldet sich zur Terminabsprache.</div>
+        <button class="submit" type="button" id="previewCallback" style="margin-top:16px;">Rückruf anfragen</button>
+        <div class="confirmation" id="callbackConfirmation"><strong>So würde es aussehen:</strong> Das Team bekommt deinen Rückrufwunsch und meldet sich zur Terminabsprache.</div>
       </div>
     </section>
     <footer>Die echte Online-Terminseite wird erst aktiviert, wenn die Termine aus dem Buch vollständig in der Salon-App eingetragen sind.</footer>
@@ -85,15 +85,15 @@
     const services = {
       damen: [
         { name: 'Schneiden', note: '30 Minuten' },
-        { name: 'Waschen, Legen & Foehnen', note: '60 Minuten' },
-        { name: 'Farbe', note: '90 Minuten: 30 Min. Auftragen, 30 Min. Einwirken, 30 Min. Ausspuelen' },
-        { name: 'Straehnen', note: 'Dauer nach persoenlicher Absprache', callback: true },
-        { name: 'Eventfrisur', note: 'Nur nach persoenlicher Absprache', callback: true }
+        { name: 'Waschen, Legen & Föhnen', note: '60 Minuten' },
+        { name: 'Farbe', note: '90 Minuten: 30 Min. Auftragen, 30 Min. Einwirken, 30 Min. Ausspülen' },
+        { name: 'Strähnen', note: 'Dauer nach persönlicher Absprache', callback: true },
+        { name: 'Eventfrisur', note: 'Nur nach persönlicher Absprache', callback: true }
       ],
       herren: [
         { name: 'Schneiden', note: '30 Minuten' },
-        { name: 'Faerben', note: '90 Minuten: 30 Min. Auftragen, 30 Min. Einwirken, 30 Min. Ausspuelen' },
-        { name: 'Rasur', note: 'Dauer nach persoenlicher Absprache', callback: true }
+        { name: 'Färben', note: '90 Minuten: 30 Min. Auftragen, 30 Min. Einwirken, 30 Min. Ausspülen' },
+        { name: 'Rasur', note: 'Dauer nach persönlicher Absprache', callback: true }
       ]
     };
     const categoryChoices = document.getElementById('categoryChoices');
