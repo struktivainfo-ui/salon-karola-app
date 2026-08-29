@@ -24,6 +24,8 @@
     .choice { padding:12px 14px; color:var(--ink); border:1px solid var(--line); border-radius:2px; background:transparent; transition:transform .18s ease, background .18s ease, color .18s ease; }
     .choice:hover { transform:translateY(-2px); border-color:var(--moss); }
     .choice.selected { color:#fff; border-color:var(--moss); background:var(--moss); }
+    .service-note { margin:15px 0 0; color:#6a7067; font:.82rem/1.5 Verdana, sans-serif; }
+    .service-note strong { color:var(--ink); }
     .date-line { display:flex; justify-content:space-between; gap:16px; align-items:center; padding:13px 0; font:1rem/1.4 Verdana, sans-serif; }
     .date-line + .date-line { border-top:1px solid var(--line); }
     .date-line small { color:#6a7067; }
@@ -31,9 +33,14 @@
     .submit:hover { background:var(--moss); transform:translateY(-2px); }
     .confirmation { display:none; margin-top:18px; padding:17px; color:#264126; background:#e4efe2; font: .93rem/1.5 Verdana, sans-serif; }
     .confirmation.visible { display:block; animation:enter .32s ease both; }
+    .callback { display:none; }
+    .callback.visible { display:block; animation:enter .32s ease both; }
+    .field-row { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+    label { display:block; margin:12px 0 6px; font:700 .78rem Verdana, sans-serif; }
+    input { width:100%; padding:12px; border:1px solid var(--line); background:#fff; color:var(--ink); font:1rem Verdana, sans-serif; }
     footer { margin-top:28px; color:#6a7067; font:.78rem/1.45 Verdana, sans-serif; }
     @keyframes enter { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:translateY(0); } }
-    @media (max-width:480px) { main { width:min(100% - 24px, 700px); padding-top:28px; } .date-line { align-items:flex-start; flex-direction:column; gap:5px; } }
+    @media (max-width:480px) { main { width:min(100% - 24px, 700px); padding-top:28px; } .date-line { align-items:flex-start; flex-direction:column; gap:5px; } .field-row { grid-template-columns:1fr; } }
   </style>
 </head>
 <body>
@@ -45,34 +52,95 @@
 
     <section class="booking" aria-label="Vorschau der Online-Terminanfrage">
       <div class="step">
-        <h2 class="step-title"><span class="number">01</span> Was darf es sein?</h2>
-        <div class="choices" data-group="service">
-          <button class="choice selected" type="button">Schneiden</button>
-          <button class="choice" type="button">Farbe</button>
-          <button class="choice" type="button">Beratung</button>
+        <h2 class="step-title"><span class="number">01</span> Fuer wen ist der Termin?</h2>
+        <div class="choices" id="categoryChoices">
+          <button class="choice selected" type="button" data-category="damen">Damen</button>
+          <button class="choice" type="button" data-category="herren">Herren</button>
         </div>
+        <h2 class="step-title" style="margin-top:24px;"><span class="number">02</span> Was darf es sein?</h2>
+        <div class="choices" id="serviceChoices"></div>
+        <p class="service-note" id="serviceNote"></p>
       </div>
-      <div class="step">
-        <h2 class="step-title"><span class="number">02</span> Wann passt es dir?</h2>
+      <div class="step" id="timeStep">
+        <h2 class="step-title"><span class="number">03</span> Wann passt es dir?</h2>
         <div class="date-line"><span>Donnerstag, 18.09.2026<br><small>Vorschau: 3 Zeiten frei</small></span><div class="choices" data-group="time"><button class="choice selected" type="button">10:00</button><button class="choice" type="button">13:30</button><button class="choice" type="button">16:00</button></div></div>
         <div class="date-line"><span>Freitag, 19.09.2026<br><small>Vorschau: 2 Zeiten frei</small></span><div class="choices" data-group="time"><button class="choice" type="button">09:30</button><button class="choice" type="button">14:30</button></div></div>
       </div>
-      <div class="step">
-        <h2 class="step-title"><span class="number">03</span> Anfrage senden</h2>
+      <div class="step" id="requestStep">
+        <h2 class="step-title"><span class="number">04</span> Anfrage senden</h2>
         <button class="submit" type="button" id="previewSubmit">Unverbindlich anfragen</button>
         <div class="confirmation" id="previewConfirmation"><strong>So würde es aussehen:</strong> Deine Anfrage wird an Salon Karola geschickt. Erst nach persönlicher Prüfung wird daraus ein verbindlicher Termin.</div>
+      </div>
+      <div class="step callback" id="callbackStep">
+        <h2 class="step-title"><span class="number">03</span> Rueckruf anfragen</h2>
+        <p class="intro" style="margin:0 0 12px;">Fuer diese Leistung stimmen wir Dauer und Wunsch mit dir persoenlich ab.</p>
+        <div class="field-row"><div><label for="previewName">Name</label><input id="previewName" type="text" placeholder="Dein Name"></div><div><label for="previewPhone">Telefon</label><input id="previewPhone" type="tel" placeholder="Telefonnummer"></div></div>
+        <button class="submit" type="button" id="previewCallback" style="margin-top:16px;">Rueckruf anfragen</button>
+        <div class="confirmation" id="callbackConfirmation"><strong>So würde es aussehen:</strong> Das Team bekommt deinen Rueckrufwunsch und meldet sich zur Terminabsprache.</div>
       </div>
     </section>
     <footer>Die echte Online-Terminseite wird erst aktiviert, wenn die Termine aus dem Buch vollständig in der Salon-App eingetragen sind.</footer>
   </main>
   <script>
-    document.querySelectorAll('[data-group]').forEach((group) => {
-      group.querySelectorAll('.choice').forEach((button) => button.addEventListener('click', () => {
-        group.querySelectorAll('.choice').forEach((item) => item.classList.remove('selected'));
+    const services = {
+      damen: [
+        { name: 'Schneiden', note: '30 Minuten' },
+        { name: 'Waschen, Legen & Foehnen', note: '60 Minuten' },
+        { name: 'Farbe', note: '90 Minuten: 30 Min. Auftragen, 30 Min. Einwirken, 30 Min. Ausspuelen' },
+        { name: 'Straehnen', note: 'Dauer nach persoenlicher Absprache', callback: true },
+        { name: 'Eventfrisur', note: 'Nur nach persoenlicher Absprache', callback: true }
+      ],
+      herren: [
+        { name: 'Schneiden', note: '30 Minuten' },
+        { name: 'Faerben', note: '90 Minuten: 30 Min. Auftragen, 30 Min. Einwirken, 30 Min. Ausspuelen' },
+        { name: 'Rasur', note: 'Dauer nach persoenlicher Absprache', callback: true }
+      ]
+    };
+    const categoryChoices = document.getElementById('categoryChoices');
+    const serviceChoices = document.getElementById('serviceChoices');
+    const serviceNote = document.getElementById('serviceNote');
+    const timeStep = document.getElementById('timeStep');
+    const requestStep = document.getElementById('requestStep');
+    const callbackStep = document.getElementById('callbackStep');
+    let selectedCategory = 'damen';
+
+    function selectService(service) {
+      serviceChoices.querySelectorAll('.choice').forEach((item) => item.classList.toggle('selected', item.dataset.service === service.name));
+      serviceNote.innerHTML = `<strong>${service.name}</strong> · ${service.note}`;
+      const isCallback = Boolean(service.callback);
+      timeStep.hidden = isCallback;
+      requestStep.hidden = isCallback;
+      callbackStep.classList.toggle('visible', isCallback);
+    }
+
+    function renderServices() {
+      serviceChoices.innerHTML = '';
+      services[selectedCategory].forEach((service, index) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = `choice${index === 0 ? ' selected' : ''}`;
+        button.dataset.service = service.name;
+        button.textContent = service.name;
+        button.addEventListener('click', () => selectService(service));
+        serviceChoices.appendChild(button);
+      });
+      selectService(services[selectedCategory][0]);
+    }
+
+    categoryChoices.querySelectorAll('.choice').forEach((button) => button.addEventListener('click', () => {
+      categoryChoices.querySelectorAll('.choice').forEach((item) => item.classList.remove('selected'));
+      button.classList.add('selected');
+      selectedCategory = button.dataset.category;
+      renderServices();
+    }));
+
+    document.querySelectorAll('[data-group="time"] .choice').forEach((button) => button.addEventListener('click', () => {
+        document.querySelectorAll('[data-group="time"] .choice').forEach((item) => item.classList.remove('selected'));
         button.classList.add('selected');
       }));
-    });
     document.getElementById('previewSubmit').addEventListener('click', () => document.getElementById('previewConfirmation').classList.add('visible'));
+    document.getElementById('previewCallback').addEventListener('click', () => document.getElementById('callbackConfirmation').classList.add('visible'));
+    renderServices();
   </script>
 </body>
 </html>
