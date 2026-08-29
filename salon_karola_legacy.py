@@ -3761,6 +3761,11 @@ def whatsapp_bot_webhook():
     return jsonify({"ok": True})
 
 
+@app.route("/online-termin-vorschau")
+def online_booking_preview():
+    return render_template("online_booking_preview.html")
+
+
 
 # ---------- Automated jobs ----------
 def run_birthday_job():

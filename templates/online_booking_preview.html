@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Online Termin anfragen - Vorschau | Salon Karola</title>
+  <style>
+    :root { --ink:#263127; --moss:#536450; --cream:#f6f1e8; --paper:#fffdf8; --peach:#e7a97d; --line:#d9d0c3; }
+    * { box-sizing:border-box; }
+    body { margin:0; min-height:100svh; color:var(--ink); background:radial-gradient(circle at 85% 5%, #f3c6a6 0, transparent 28%), var(--cream); font-family:Georgia, "Times New Roman", serif; }
+    main { width:min(100% - 32px, 700px); margin:0 auto; padding:38px 0 54px; }
+    .eyebrow { margin:0 0 12px; color:var(--moss); font:700 .74rem/1.2 Verdana, sans-serif; letter-spacing:.16em; text-transform:uppercase; }
+    h1 { max-width:10ch; margin:0; font-size:clamp(2.45rem, 10vw, 4.6rem); line-height:.92; letter-spacing:-.06em; }
+    .intro { max-width:38rem; margin:22px 0 30px; font:1.05rem/1.55 Verdana, sans-serif; }
+    .notice { display:flex; gap:10px; align-items:flex-start; padding:14px 16px; border-left:4px solid var(--peach); background:rgba(255,253,248,.72); font: .9rem/1.45 Verdana, sans-serif; }
+    .notice strong { display:block; margin-bottom:3px; }
+    .booking { margin-top:28px; padding:clamp(20px, 6vw, 38px); background:var(--paper); box-shadow:0 22px 48px rgba(56,48,37,.12); }
+    .step { padding:22px 0; border-top:1px solid var(--line); }
+    .step:first-child { padding-top:0; border-top:0; }
+    .step-title { display:flex; gap:12px; align-items:baseline; margin:0 0 13px; font-size:1.35rem; }
+    .number { color:var(--peach); font:700 .78rem Verdana, sans-serif; letter-spacing:.08em; }
+    .choices { display:flex; flex-wrap:wrap; gap:9px; }
+    button { appearance:none; cursor:pointer; font:600 .88rem/1.2 Verdana, sans-serif; }
+    .choice { padding:12px 14px; color:var(--ink); border:1px solid var(--line); border-radius:2px; background:transparent; transition:transform .18s ease, background .18s ease, color .18s ease; }
+    .choice:hover { transform:translateY(-2px); border-color:var(--moss); }
+    .choice.selected { color:#fff; border-color:var(--moss); background:var(--moss); }
+    .date-line { display:flex; justify-content:space-between; gap:16px; align-items:center; padding:13px 0; font:1rem/1.4 Verdana, sans-serif; }
+    .date-line + .date-line { border-top:1px solid var(--line); }
+    .date-line small { color:#6a7067; }
+    .submit { width:100%; padding:16px; border:0; background:var(--ink); color:#fff; transition:background .18s ease, transform .18s ease; }
+    .submit:hover { background:var(--moss); transform:translateY(-2px); }
+    .confirmation { display:none; margin-top:18px; padding:17px; color:#264126; background:#e4efe2; font: .93rem/1.5 Verdana, sans-serif; }
+    .confirmation.visible { display:block; animation:enter .32s ease both; }
+    footer { margin-top:28px; color:#6a7067; font:.78rem/1.45 Verdana, sans-serif; }
+    @keyframes enter { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:translateY(0); } }
+    @media (max-width:480px) { main { width:min(100% - 24px, 700px); padding-top:28px; } .date-line { align-items:flex-start; flex-direction:column; gap:5px; } }
+  </style>
+</head>
+<body>
+  <main>
+    <p class="eyebrow">Salon Karola · Vorschau</p>
+    <h1>Dein Termin beginnt hier.</h1>
+    <p class="intro">Wähle deinen Wunschtermin. Das Salon-Team prüft die Anfrage persönlich und meldet sich verbindlich zurück.</p>
+    <aside class="notice"><div><strong>Nur Vorschau</strong>Diese Testseite nutzt Beispielzeiten. Es wird kein Termin gespeichert und keine Anfrage versendet.</div></aside>
+
+    <section class="booking" aria-label="Vorschau der Online-Terminanfrage">
+      <div class="step">
+        <h2 class="step-title"><span class="number">01</span> Was darf es sein?</h2>
+        <div class="choices" data-group="service">
+          <button class="choice selected" type="button">Schneiden</button>
+          <button class="choice" type="button">Farbe</button>
+          <button class="choice" type="button">Beratung</button>
+        </div>
+      </div>
+      <div class="step">
+        <h2 class="step-title"><span class="number">02</span> Wann passt es dir?</h2>
+        <div class="date-line"><span>Donnerstag, 18.09.2026<br><small>Vorschau: 3 Zeiten frei</small></span><div class="choices" data-group="time"><button class="choice selected" type="button">10:00</button><button class="choice" type="button">13:30</button><button class="choice" type="button">16:00</button></div></div>
+        <div class="date-line"><span>Freitag, 19.09.2026<br><small>Vorschau: 2 Zeiten frei</small></span><div class="choices" data-group="time"><button class="choice" type="button">09:30</button><button class="choice" type="button">14:30</button></div></div>
+      </div>
+      <div class="step">
+        <h2 class="step-title"><span class="number">03</span> Anfrage senden</h2>
+        <button class="submit" type="button" id="previewSubmit">Unverbindlich anfragen</button>
+        <div class="confirmation" id="previewConfirmation"><strong>So würde es aussehen:</strong> Deine Anfrage wird an Salon Karola geschickt. Erst nach persönlicher Prüfung wird daraus ein verbindlicher Termin.</div>
+      </div>
+    </section>
+    <footer>Die echte Online-Terminseite wird erst aktiviert, wenn die Termine aus dem Buch vollständig in der Salon-App eingetragen sind.</footer>
+  </main>
+  <script>
+    document.querySelectorAll('[data-group]').forEach((group) => {
+      group.querySelectorAll('.choice').forEach((button) => button.addEventListener('click', () => {
+        group.querySelectorAll('.choice').forEach((item) => item.classList.remove('selected'));
+        button.classList.add('selected');
+      }));
+    });
+    document.getElementById('previewSubmit').addEventListener('click', () => document.getElementById('previewConfirmation').classList.add('visible'));
+  </script>
+</body>
+</html>
