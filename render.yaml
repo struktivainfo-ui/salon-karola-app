@@ -23,6 +23,10 @@ services:
         value: false
       - key: AUTOMATION_SEND_ENABLED
         value: false
+      - key: AUTOMATION_BIRTHDAY_SEND_ENABLED
+        value: false
+      - key: AUTOMATION_REMINDER_SEND_ENABLED
+        value: false
       - key: AUTOMATION_START_DATE
         value: ""
       - key: SMTP_USE_TLS

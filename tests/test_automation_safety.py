@@ -229,15 +229,41 @@ class AutomationSafetyTests(unittest.TestCase):
         self.assertEqual(calls, [("automation:scheduler_interval_minutes", "15")])
 
     def test_automatic_jobs_fail_closed_before_smtp_or_database(self):
-        for name in ("run_birthday_job", "run_appointment_job"):
-            with self.subTest(name=name):
+        for name, kind in (("run_birthday_job", "birthday"), ("run_appointment_job", "reminder")):
+            with self.subTest(name=name, kind=kind):
                 namespace = {
-                    "automatic_sending_allowed": lambda: False,
+                    "automatic_sending_allowed": lambda requested: requested != kind,
                     "mail_ready": lambda: self.fail("SMTP must not be touched"),
                 }
                 _load_legacy_function(name, namespace)
                 result = namespace[name]()
                 self.assertEqual((result["sent"], result["checked"]), (0, 0))
+
+    def test_birthday_and_reminder_gates_are_independent(self):
+        namespace = {
+            "AUTOMATION_SEND_ENABLED": True,
+            "AUTOMATION_BIRTHDAY_SEND_ENABLED": True,
+            "AUTOMATION_REMINDER_SEND_ENABLED": False,
+            "AUTOMATION_START_DATE": "2026-12-03",
+            "APP_TIMEZONE": "Europe/Berlin",
+            "local_wall_now": lambda timezone: datetime(2026, 12, 3, 10),
+            "sending_allowed": sending_allowed,
+        }
+        _load_legacy_function("automatic_sending_allowed", namespace)
+        allowed = namespace["automatic_sending_allowed"]
+        self.assertTrue(allowed("birthday"))
+        self.assertFalse(allowed("reminder"))
+        namespace["AUTOMATION_BIRTHDAY_SEND_ENABLED"] = False
+        namespace["AUTOMATION_REMINDER_SEND_ENABLED"] = True
+        self.assertFalse(allowed("birthday"))
+        self.assertTrue(allowed("reminder"))
+        namespace["AUTOMATION_SEND_ENABLED"] = False
+        self.assertFalse(allowed("birthday"))
+        self.assertFalse(allowed("reminder"))
+        namespace["AUTOMATION_SEND_ENABLED"] = True
+        namespace["AUTOMATION_START_DATE"] = "2026-12-04"
+        self.assertFalse(allowed("birthday"))
+        self.assertFalse(allowed("reminder"))
 
 
 def _load_legacy_function(name, namespace):

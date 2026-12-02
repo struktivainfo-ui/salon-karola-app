@@ -717,6 +717,8 @@ SAFE_MODE = env_bool("SAFE_MODE", False)
 ENABLE_PUSH = env_bool("ENABLE_PUSH", False)
 ENABLE_SCHEDULER = env_bool("ENABLE_SCHEDULER", False)
 AUTOMATION_SEND_ENABLED = env_bool("AUTOMATION_SEND_ENABLED", False)
+AUTOMATION_BIRTHDAY_SEND_ENABLED = env_bool("AUTOMATION_BIRTHDAY_SEND_ENABLED", False)
+AUTOMATION_REMINDER_SEND_ENABLED = env_bool("AUTOMATION_REMINDER_SEND_ENABLED", False)
 AUTOMATION_START_DATE = (os.getenv("AUTOMATION_START_DATE") or "").strip()
 # Browser-PWA und Web-Service-Worker bleiben dauerhaft deaktiviert.
 ENABLE_SERVICE_WORKER = False
@@ -3067,6 +3069,8 @@ def get_automation_status():
         "scheduler_running": bool(scheduler.running and job),
         "next_run_at": job.next_run_time.isoformat(timespec="seconds") if job and job.next_run_time else "",
         "sending_permitted": automatic_sending_allowed(),
+        "birthday_sending_permitted": automatic_sending_allowed("birthday"),
+        "reminder_sending_permitted": automatic_sending_allowed("reminder"),
     }
 
 
@@ -3788,13 +3792,18 @@ def online_booking_preview():
 
 
 # ---------- Automated jobs ----------
-def automatic_sending_allowed():
-    return sending_allowed(AUTOMATION_SEND_ENABLED, AUTOMATION_START_DATE,
-                           local_wall_now(APP_TIMEZONE).date())
+def automatic_sending_allowed(kind=None):
+    permitted = sending_allowed(AUTOMATION_SEND_ENABLED, AUTOMATION_START_DATE,
+                                local_wall_now(APP_TIMEZONE).date())
+    if kind == "birthday":
+        return permitted and AUTOMATION_BIRTHDAY_SEND_ENABLED
+    if kind == "reminder":
+        return permitted and AUTOMATION_REMINDER_SEND_ENABLED
+    return permitted
 
 
 def run_birthday_job():
-    if not automatic_sending_allowed():
+    if not automatic_sending_allowed("birthday"):
         return {"ok": False, "checked": 0, "sent": 0, "skipped": 0,
                 "errors": 0, "message": "Automatischer Versand ist gesperrt.", "push_sent": 0}
     if not mail_ready():
@@ -3869,7 +3878,7 @@ def run_birthday_job():
 
 
 def run_appointment_job():
-    if not automatic_sending_allowed():
+    if not automatic_sending_allowed("reminder"):
         return {"ok": False, "checked": 0, "sent": 0, "skipped": 0,
                 "errors": 0, "message": "Automatischer Versand ist gesperrt.", "push_sent": 0}
     if not mail_ready():

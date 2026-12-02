@@ -51,6 +51,16 @@
       <div class="premium-stat-value">{{ 'freigegeben' if automation.sending_permitted else 'gesperrt' }}</div>
       <div class="premium-stat-foot">Freigabe und Startdatum</div>
     </article>
+    <article class="premium-stat-card">
+      <div class="premium-stat-label">Geburtstagsversand</div>
+      <div class="premium-stat-value">{{ 'freigegeben' if automation.birthday_sending_permitted else 'gesperrt' }}</div>
+      <div class="premium-stat-foot">Eigene Freigabe erforderlich</div>
+    </article>
+    <article class="premium-stat-card">
+      <div class="premium-stat-label">Terminerinnerungen</div>
+      <div class="premium-stat-value">{{ 'freigegeben' if automation.reminder_sending_permitted else 'gesperrt' }}</div>
+      <div class="premium-stat-foot">Eigene Freigabe erforderlich</div>
+    </article>
   </section>
 
   <section class="premium-panel premium-space-top">
@@ -106,13 +116,13 @@
     </div>
     <div class="premium-action-grid" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr));">
       <form method="post" action="{{ url_for('admin_run_birthday') }}">
-        <button class="btn btn-outline" type="submit" style="width:100%;" {% if not automation.sending_permitted %}disabled{% endif %}>Geburtstagsmails jetzt prüfen</button>
+        <button class="btn btn-outline" type="submit" style="width:100%;" {% if not automation.birthday_sending_permitted %}disabled{% endif %}>Geburtstagsmails jetzt prüfen</button>
       </form>
       <form method="post" action="{{ url_for('admin_run_appointments') }}">
-        <button class="btn btn-outline" type="submit" style="width:100%;" {% if not automation.sending_permitted %}disabled{% endif %}>Terminerinnerungen jetzt prüfen</button>
+        <button class="btn btn-outline" type="submit" style="width:100%;" {% if not automation.reminder_sending_permitted %}disabled{% endif %}>Terminerinnerungen jetzt prüfen</button>
       </form>
       <form method="post" action="{{ url_for('admin_run_all_automation') }}">
-        <button class="btn btn-outline" type="submit" style="width:100%;" {% if not automation.sending_permitted %}disabled{% endif %}>Alle Automationen jetzt ausführen</button>
+        <button class="btn btn-outline" type="submit" style="width:100%;" {% if not automation.birthday_sending_permitted and not automation.reminder_sending_permitted %}disabled{% endif %}>Alle Automationen jetzt ausführen</button>
       </form>
       <form method="post" action="{{ url_for('admin_test_email') }}">
         <input class="input" type="email" name="to_email" placeholder="test@example.de" required style="width:100%;margin-bottom:8px;" />
