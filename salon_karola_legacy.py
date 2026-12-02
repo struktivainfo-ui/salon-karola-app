@@ -1,5 +1,6 @@
 
 import csv
+from contextlib import closing
 import hashlib
 import hmac
 import io
@@ -24,6 +25,17 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
 
 from apscheduler.schedulers.background import BackgroundScheduler
+from automation_safety import (
+    acquire_scheduler_leader,
+    release_scheduler_leader,
+    reserve_delivery,
+    finish_delivery,
+    sending_allowed,
+    local_wall_now,
+    birthday_candidates,
+    reminder_due,
+    recipient_day_key,
+)
 from dotenv import load_dotenv
 from flask import (
     Flask,
@@ -704,6 +716,8 @@ SAFE_MODE = env_bool("SAFE_MODE", False)
 # Optionale Systeme bleiben standardmäßig aus und werden nur bewusst aktiviert.
 ENABLE_PUSH = env_bool("ENABLE_PUSH", False)
 ENABLE_SCHEDULER = env_bool("ENABLE_SCHEDULER", False)
+AUTOMATION_SEND_ENABLED = env_bool("AUTOMATION_SEND_ENABLED", False)
+AUTOMATION_START_DATE = (os.getenv("AUTOMATION_START_DATE") or "").strip()
 # Browser-PWA und Web-Service-Worker bleiben dauerhaft deaktiviert.
 ENABLE_SERVICE_WORKER = False
 ENABLE_FIREBASE = env_bool("ENABLE_FIREBASE", False)
@@ -1210,13 +1224,14 @@ def close_db(exc):
 def get_setting(key, default=""):
     try:
         from flask import g as _g
-        conn = _g.db if "db" in _g else sqlite3.connect(DB_PATH)
+        if "db" in _g:
+            row = _g.db.execute("SELECT value FROM app_settings WHERE key = ?", (key,)).fetchone()
+            return row[0] if row else default
+    except RuntimeError:
+        pass
+    with closing(sqlite3.connect(DB_PATH)) as conn:
         row = conn.execute("SELECT value FROM app_settings WHERE key = ?", (key,)).fetchone()
         return row[0] if row else default
-    except RuntimeError:
-        with sqlite3.connect(DB_PATH) as conn:
-            row = conn.execute("SELECT value FROM app_settings WHERE key = ?", (key,)).fetchone()
-            return row[0] if row else default
 
 
 def set_setting(key, value):
@@ -1234,7 +1249,7 @@ def set_setting(key, value):
             return
     except RuntimeError:
         pass
-    with sqlite3.connect(DB_PATH) as conn:
+    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
         conn.execute(
             """
             INSERT INTO app_settings(key, value) VALUES(?, ?)
@@ -1313,9 +1328,9 @@ def ensure_manual_placeholder_customer(conn):
 
 
 def acquire_automation_lock(ttl_seconds=120):
-    now = datetime.now()
+    now = local_wall_now(APP_TIMEZONE)
     lock_until = (now + timedelta(seconds=ttl_seconds)).isoformat(timespec="seconds")
-    with sqlite3.connect(DB_PATH) as conn:
+    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT value FROM app_settings WHERE key = ?", ("automation:lock_until",)).fetchone()
         existing_until = _parse_dt_safe(row[0]) if row and row[0] else None
@@ -2781,7 +2796,7 @@ def log_email(customer_id, email_type, subject, body, recipient, status, error_m
                 subject,
                 body_preview,
                 recipient,
-                datetime.now().isoformat(timespec="seconds"),
+                local_wall_now(APP_TIMEZONE).isoformat(timespec="seconds"),
                 status,
                 error_message,
             ),
@@ -2802,10 +2817,11 @@ def delivery_already_sent_today(message_type, customer_id=None, recipient="", su
               AND recipient = ?
               AND (? = '' OR subject = ?)
               AND status = 'sent'
-              AND date(sent_at) = date('now', 'localtime')
+              AND substr(sent_at, 1, 10) = ?
             LIMIT 1
             """,
-            (message_type, customer_id, customer_id, recipient, subject, subject),
+            (message_type, customer_id, customer_id, recipient, subject, subject,
+             local_wall_now(APP_TIMEZONE).date().isoformat()),
         ).fetchone()
     return row is not None
 
@@ -3042,11 +3058,15 @@ def appointment_whatsapp_text(customer, appointment):
 
 
 def get_automation_status():
+    job = scheduler.get_job("automation_loop") if scheduler.running else None
     return {
         "last_run_at": get_setting("automation:last_run_at"),
         "last_run_summary": get_setting("automation:last_run_summary"),
         "last_run_error": get_setting("automation:last_run_error"),
         "scheduler_interval_minutes": get_setting("automation:scheduler_interval_minutes", "15") or "15",
+        "scheduler_running": bool(scheduler.running and job),
+        "next_run_at": job.next_run_time.isoformat(timespec="seconds") if job and job.next_run_time else "",
+        "sending_permitted": automatic_sending_allowed(),
     }
 
 
@@ -3768,7 +3788,15 @@ def online_booking_preview():
 
 
 # ---------- Automated jobs ----------
+def automatic_sending_allowed():
+    return sending_allowed(AUTOMATION_SEND_ENABLED, AUTOMATION_START_DATE,
+                           local_wall_now(APP_TIMEZONE).date())
+
+
 def run_birthday_job():
+    if not automatic_sending_allowed():
+        return {"ok": False, "checked": 0, "sent": 0, "skipped": 0,
+                "errors": 0, "message": "Automatischer Versand ist gesperrt.", "push_sent": 0}
     if not mail_ready():
         return {
             "ok": False,
@@ -3780,20 +3808,12 @@ def run_birthday_job():
             "push_sent": 0,
         }
 
-    today = datetime.now().strftime("%m-%d")
-    current_year = datetime.now().year
+    now = local_wall_now(APP_TIMEZONE)
+    current_year = now.year
 
     with sqlite3.connect(DB_PATH) as conn:
         conn.row_factory = sqlite3.Row
-        customers = conn.execute(
-            """
-            SELECT * FROM _Customers
-            WHERE _mail IS NOT NULL AND TRIM(_mail) <> ''
-              AND _birthdate IS NOT NULL AND _birthdate <> ''
-              AND strftime('%m-%d', _birthdate) = ?
-            """,
-            (today,),
-        ).fetchall()
+        customers = birthday_candidates(conn, now.date())
 
     checked = 0
     sent = 0
@@ -3810,15 +3830,32 @@ def run_birthday_job():
             continue
 
         try:
+            attempt_id = reserve_delivery(DB_PATH, mail_key, customer["_id"], "birthday",
+                                          customer["_mail"], subject, body, local_wall_now(APP_TIMEZONE),
+                                          group_key=recipient_day_key("birthday", customer["_mail"], now.date()))
+        except Exception:
+            app.logger.exception("Geburtstagsreservierung fehlgeschlagen: customer_id=%s", customer["_id"])
+            errors += 1
+            continue
+        if attempt_id is None:
+            skipped += 1
+            continue
+        try:
             send_email(customer["_mail"], subject, body)
-            set_setting(mail_key, datetime.now().isoformat(timespec="seconds"))
-            log_email(customer["_id"], "birthday", subject, body, customer["_mail"], "sent")
+        except Exception as exc:
+            # A disconnect can occur after SMTP accepted the message. Keep the
+            # reservation even on failure; only manual reconciliation can retry.
+            finish_delivery(DB_PATH, mail_key, attempt_id, False, local_wall_now(APP_TIMEZONE),
+                            error=type(exc).__name__)
+            errors += 1
+            continue
+        finish_delivery(DB_PATH, mail_key, attempt_id, True, local_wall_now(APP_TIMEZONE))
+        sent += 1
+        try:
             push_result = _push_birthday_message(customer)
             push_sent += int(push_result.get("sent") or 0)
-            sent += 1
-        except Exception as exc:
-            log_email(customer["_id"], "birthday", subject, body, customer["_mail"], "error", str(exc))
-            errors += 1
+        except Exception:
+            app.logger.exception("Geburtstags-Push fehlgeschlagen: customer_id=%s", customer["_id"])
 
     return {
         "ok": True,
@@ -3832,6 +3869,9 @@ def run_birthday_job():
 
 
 def run_appointment_job():
+    if not automatic_sending_allowed():
+        return {"ok": False, "checked": 0, "sent": 0, "skipped": 0,
+                "errors": 0, "message": "Automatischer Versand ist gesperrt.", "push_sent": 0}
     if not mail_ready():
         return {
             "ok": False,
@@ -3843,7 +3883,7 @@ def run_appointment_job():
             "push_sent": 0,
         }
 
-    now = datetime.now()
+    now = local_wall_now(APP_TIMEZONE)
 
     with sqlite3.connect(DB_PATH) as conn:
         conn.row_factory = sqlite3.Row
@@ -3869,27 +3909,13 @@ def run_appointment_job():
 
         for appt in appointments:
             checked += 1
-            try:
-                appt_time = datetime.fromisoformat(appt["appointment_at"])
-            except Exception:
-                skipped += 1
-                continue
-
-            normalized_status = (appt["status"] or "geplant").strip().lower()
-            if normalized_status in {"erledigt", "storniert", "nicht erschienen"}:
-                skipped += 1
-                continue
-            if appt_time <= now:
-                skipped += 1
-                continue
-
-            reminder_at = appt_time - timedelta(hours=int(appt["reminder_hours"] or 24))
-            if now < reminder_at:
+            if not reminder_due(appt["appointment_at"], appt["reminder_hours"],
+                                appt["status"], now, APP_TIMEZONE):
                 skipped += 1
                 continue
 
             subject, body = render_template_text("appointment", appt, appt)
-            reminder_email = (appt["_mail"] or "").strip()
+            reminder_email = (appt["manual_email"] or appt["_mail"] or "").strip()
             if not reminder_email:
                 skipped += 1
                 continue
@@ -3899,7 +3925,7 @@ def run_appointment_job():
             if appt["customer_id"]:
                 dedupe_key = f"customer:{appt['customer_id']}:{appointment_day}"
             else:
-                contact_key = (appt.get("manual_email") or appt.get("manual_phone") or "").strip().lower()
+                contact_key = (appt["manual_email"] or appt["manual_phone"] or "").strip().lower()
                 if contact_key:
                     dedupe_key = f"manual:{contact_key}:{appointment_day}"
             if dedupe_key:
@@ -3919,20 +3945,35 @@ def run_appointment_job():
                 skipped += 1
                 continue
 
+            mail_key = f"appointment:{appt['id']}"
+            try:
+                attempt_id = reserve_delivery(DB_PATH, mail_key, appt["customer_id"],
+                                              "appointment_email", reminder_email,
+                                              subject, body, local_wall_now(APP_TIMEZONE),
+                                              group_key=recipient_day_key("appointment_email", reminder_email,
+                                                                          now.date()))
+            except Exception:
+                app.logger.exception("Terminreservierung fehlgeschlagen: appointment_id=%s", appt["id"])
+                errors += 1
+                continue
+            if attempt_id is None:
+                skipped += 1
+                continue
             try:
                 send_email(reminder_email, subject, body)
-                log_email(appt["customer_id"], "appointment_email", subject, body, reminder_email, "sent")
-                conn.execute(
-                    "UPDATE appointments SET reminder_sent_at = ? WHERE id = ?",
-                    (datetime.now().isoformat(timespec="seconds"), appt["id"]),
-                )
-                conn.commit()
+            except Exception as exc:
+                finish_delivery(DB_PATH, mail_key, attempt_id, False, local_wall_now(APP_TIMEZONE),
+                                error=type(exc).__name__)
+                errors += 1
+                continue
+            finish_delivery(DB_PATH, mail_key, attempt_id, True, local_wall_now(APP_TIMEZONE),
+                            appointment_id=appt["id"])
+            sent += 1
+            try:
                 push_result = _push_appointment_reminder(appt)
                 push_sent += int(push_result.get("sent") or 0)
-                sent += 1
-            except Exception as exc:
-                log_email(appt["customer_id"], "appointment_email", subject, body, reminder_email, "error", str(exc))
-                errors += 1
+            except Exception:
+                app.logger.exception("Termin-Push fehlgeschlagen: appointment_id=%s", appt["id"])
 
     return {
         "ok": True,
@@ -3946,7 +3987,7 @@ def run_appointment_job():
 
 
 def scheduler_tick():
-    started_at = datetime.now().isoformat(timespec="seconds")
+    started_at = local_wall_now(APP_TIMEZONE).isoformat(timespec="seconds")
     try:
         auto_backup = run_auto_backup_if_due()
         birthday_result = run_birthday_job()
@@ -4130,7 +4171,7 @@ def _safe_int(value, default=0, minimum=None, maximum=None):
 
 
 def run_automation_if_due(force=False):
-    now = datetime.now()
+    now = local_wall_now(APP_TIMEZONE)
     last_run = _parse_dt_safe(get_setting("automation:last_run_at"))
     if not force and last_run and (now - last_run).total_seconds() < AUTOMATION_MIN_INTERVAL_SECONDS:
         return {"ok": True, "skipped": True}
@@ -4160,20 +4201,10 @@ def opportunistic_automation_runner():
                 app.logger.warning("Boot-Initialisierung fehlgeschlagen: %s", exc)
             except Exception:
                 pass
-    if SAFE_MODE or not ENABLE_SCHEDULER:
-        return None
-    if request.endpoint in {"static", "manifest", "service_worker"}:
-        return None
-    if request.method != "GET":
-        return None
-    try:
-        init_db()
-        run_automation_if_due(force=False)
-    except Exception as exc:
-        try:
-            app.logger.warning("Automation runner übersprungen: %s", exc)
-        except Exception:
-            pass
+    # A page view never triggers mail. A surviving worker may take over the
+    # scheduler lock after its previous leader exits.
+    if ENABLE_SCHEDULER and not SAFE_MODE and not scheduler.running:
+        _ensure_scheduler_started()
     return None
 
 
@@ -6017,7 +6048,8 @@ def admin_automation():
     db = get_db()
     mail_status = mail_status_summary()
     email_sent_today_row = db.execute(
-        "SELECT COUNT(*) AS cnt FROM email_log WHERE date(sent_at) = date('now', 'localtime') AND status = 'sent'"
+        "SELECT COUNT(*) AS cnt FROM email_log WHERE substr(sent_at, 1, 10) = ? AND status = 'sent'",
+        (local_wall_now(APP_TIMEZONE).date().isoformat(),),
     ).fetchone()
     email_sent_today = int(email_sent_today_row["cnt"] or 0) if email_sent_today_row else 0
     latest_mail = db.execute(
@@ -6064,8 +6096,8 @@ def admin_run_appointments():
 @admin_required
 def admin_run_all_automation():
     try:
-        result = scheduler_tick()
-        flash(result.get("summary") or "Automationen wurden ausgeführt.")
+        result = run_automation_if_due(force=True)
+        flash(result.get("summary") or "Automatiklauf wurde übersprungen oder gesperrt.")
     except Exception as exc:
         flash(f"Automationen fehlgeschlagen: {exc}")
     return redirect(url_for("admin_automation"))
@@ -6074,6 +6106,9 @@ def admin_run_all_automation():
 @app.route("/admin/automation/test-email", methods=["POST"])
 @admin_required
 def admin_test_email():
+    if not automatic_sending_allowed():
+        flash("E-Mail-Versand ist bis zur Freigabe gesperrt.")
+        return redirect(url_for("admin_automation"))
     to_email = (request.form.get("to_email") or "").strip()
     if not to_email:
         flash("Bitte eine Test-E-Mail-Adresse eingeben.")
@@ -8385,11 +8420,11 @@ def send_test(customer_id, template_id):
     return redirect(url_for("customer_detail", customer_id=customer_id))
 
 
-@app.route("/automation/run")
+@app.route("/automation/run", methods=["POST"])
 @admin_required
 def run_automation_now():
     result = run_automation_if_due(force=True)
-    flash(f"Automatiklauf wurde manuell ausgeführt. {result['summary']}")
+    flash(result.get("summary") or "Automatiklauf wurde übersprungen oder gesperrt.")
     return redirect(url_for("index"))
 
 
@@ -8532,7 +8567,29 @@ def inject_globals():
     }
 
 
+def _ensure_scheduler_started():
+    if SAFE_MODE or not ENABLE_SCHEDULER or scheduler.running:
+        return
+    if not acquire_scheduler_leader(DB_PATH.parent):
+        return
+    try:
+        interval_minutes = max(5, int(os.getenv("AUTOMATION_INTERVAL_MINUTES", "15")))
+        scheduler.add_job(
+            run_automation_if_due, "interval", minutes=interval_minutes,
+            id="automation_loop", replace_existing=True, coalesce=True,
+            max_instances=1, misfire_grace_time=60,
+        )
+        set_setting("automation:scheduler_interval_minutes", str(interval_minutes))
+        scheduler.start()
+    except Exception:
+        release_scheduler_leader()
+        app.logger.exception("Scheduler konnte nicht gestartet werden")
+
+
 def boot_app():
+    global _BOOT_DONE
+    if _BOOT_DONE:
+        return
     try:
         ensure_persistent_storage_ready(require_writable=False)
         runtime_db = validate_runtime_database(require_customers_table=True)
@@ -8565,29 +8622,8 @@ def boot_app():
                 app.logger.warning("VAPID-Key-Erzeugung übersprungen: %s", exc)
             except Exception:
                 pass
-    if ENABLE_SCHEDULER and not SAFE_MODE:
-        try:
-            interval_minutes = int(os.getenv("AUTOMATION_INTERVAL_MINUTES", "15"))
-            if interval_minutes < 5:
-                interval_minutes = 5
-            set_setting("automation:scheduler_interval_minutes", str(interval_minutes))
-            if not scheduler.running:
-                existing_jobs = {job.id for job in scheduler.get_jobs()}
-                if "automation_loop" not in existing_jobs:
-                    scheduler.add_job(
-                        scheduler_tick,
-                        "interval",
-                        minutes=interval_minutes,
-                        id="automation_loop",
-                        replace_existing=True,
-                    )
-                scheduler.start()
-            run_automation_if_due(force=True)
-        except Exception as exc:
-            try:
-                app.logger.warning("Scheduler-Start übersprungen: %s", exc)
-            except Exception:
-                pass
+    _ensure_scheduler_started()
+    _BOOT_DONE = True
 
 
 # ---------- Database import / export ----------
@@ -8672,7 +8708,17 @@ def backup_current_database(label="manual"):
     if not ensure_backup_dir_available():
         raise RuntimeError("Backup vor Import fehlgeschlagen: Backup-Ordner ist nicht verfügbar.")
     backup_path = BACKUP_DIR / f"salon_karola_{label}_{timestamp_slug()}.sqlite"
-    shutil.copy2(DB_PATH, backup_path)
+    # A filesystem copy can omit transactions still stored in SQLite's WAL.
+    # The backup API takes a consistent snapshot while the app remains live.
+    try:
+        with closing(sqlite3.connect(DB_PATH.resolve().as_uri() + "?mode=ro", uri=True)) as source:
+            with closing(sqlite3.connect(backup_path)) as destination, destination:
+                source.backup(destination)
+                if destination.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                    raise RuntimeError("Datenbanksicherung hat die Integritätsprüfung nicht bestanden.")
+    except Exception:
+        backup_path.unlink(missing_ok=True)
+        raise
     return backup_path
 
 
@@ -8698,6 +8744,14 @@ def run_auto_backup_if_due(force=False):
 
 
 def replace_database_from_upload(uploaded_file):
+    # Requests can run concurrently in different Gunicorn workers. Closing the
+    # current request's connection cannot quiesce the other processes; unlinking
+    # the live database would split them across different SQLite files.
+    if DB_PATH.exists():
+        raise RuntimeError(
+            "Online-Ersetzen der produktiven SQLite-Datenbank ist gesperrt. "
+            "Wiederherstellung nur im Wartungsfenster bei gestopptem Dienst."
+        )
     suffix = Path(uploaded_file.filename or "").suffix or ".sqlite"
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
         uploaded_file.save(tmp.name)

@@ -8,17 +8,23 @@ services:
     startCommand: gunicorn wsgi:application --workers 1 --threads 2 --timeout 120 --bind 0.0.0.0:$PORT
     disk:
       name: salon-karola-data
-      mountPath: /opt/render/project/src/data
-      sizeGB: 1
+      mountPath: /var/data
+      sizeGB: 5
     envVars:
       - key: PYTHON_VERSION
         value: 3.11.11
       - key: APP_TIMEZONE
         value: Europe/Berlin
       - key: DATABASE_PATH
-        value: /opt/render/project/src/data/salon_karola.db
+        value: /var/data/salon_karola.db
       - key: BACKUP_DIR
-        value: /opt/render/project/src/data/backups
+        value: /var/data/backups
+      - key: ENABLE_SCHEDULER
+        value: false
+      - key: AUTOMATION_SEND_ENABLED
+        value: false
+      - key: AUTOMATION_START_DATE
+        value: ""
       - key: SMTP_USE_TLS
         value: true
       - key: EMAIL_PROVIDER

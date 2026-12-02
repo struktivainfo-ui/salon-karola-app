@@ -23,8 +23,8 @@
     </article>
     <article class="premium-stat-card">
       <div class="premium-stat-label">Scheduler</div>
-      <div class="premium-stat-value">{{ 'aktiv' if scheduler_enabled else 'aus' }}</div>
-      <div class="premium-stat-foot">ENABLE_SCHEDULER</div>
+      <div class="premium-stat-value">{{ 'aktiv' if automation.scheduler_running else 'aus' }}</div>
+      <div class="premium-stat-foot">{{ 'konfiguriert' if scheduler_enabled else 'deaktiviert' }}</div>
     </article>
     <article class="premium-stat-card">
       <div class="premium-stat-label">Heute gesendet</div>
@@ -40,6 +40,16 @@
       <div class="premium-stat-label">Letzter Lauf</div>
       <div class="premium-stat-value">{{ automation.get('last_run_at') or '-' }}</div>
       <div class="premium-stat-foot">Automationen</div>
+    </article>
+    <article class="premium-stat-card">
+      <div class="premium-stat-label">Nächster Lauf</div>
+      <div class="premium-stat-value">{{ automation.next_run_at or '-' }}</div>
+      <div class="premium-stat-foot">Europe/Berlin</div>
+    </article>
+    <article class="premium-stat-card">
+      <div class="premium-stat-label">Automatischer Versand</div>
+      <div class="premium-stat-value">{{ 'freigegeben' if automation.sending_permitted else 'gesperrt' }}</div>
+      <div class="premium-stat-foot">Freigabe und Startdatum</div>
     </article>
   </section>
 
@@ -82,7 +92,7 @@
     </p>
     {% else %}
     <p class="premium-help-text" style="margin-top:8px;">
-      Automatische Ausführung ist aktiv.
+      Scheduler ist konfiguriert. Versand erfordert eine separate Freigabe und ein Startdatum.
     </p>
     {% endif %}
   </section>
@@ -96,22 +106,21 @@
     </div>
     <div class="premium-action-grid" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr));">
       <form method="post" action="{{ url_for('admin_run_birthday') }}">
-        <button class="btn btn-outline" type="submit" style="width:100%;">Geburtstagsmails jetzt prüfen</button>
+        <button class="btn btn-outline" type="submit" style="width:100%;" {% if not automation.sending_permitted %}disabled{% endif %}>Geburtstagsmails jetzt prüfen</button>
       </form>
       <form method="post" action="{{ url_for('admin_run_appointments') }}">
-        <button class="btn btn-outline" type="submit" style="width:100%;">Terminerinnerungen jetzt prüfen</button>
+        <button class="btn btn-outline" type="submit" style="width:100%;" {% if not automation.sending_permitted %}disabled{% endif %}>Terminerinnerungen jetzt prüfen</button>
       </form>
       <form method="post" action="{{ url_for('admin_run_all_automation') }}">
-        <button class="btn btn-outline" type="submit" style="width:100%;">Alle Automationen jetzt ausführen</button>
+        <button class="btn btn-outline" type="submit" style="width:100%;" {% if not automation.sending_permitted %}disabled{% endif %}>Alle Automationen jetzt ausführen</button>
       </form>
       <form method="post" action="{{ url_for('admin_test_email') }}">
         <input class="input" type="email" name="to_email" placeholder="test@example.de" required style="width:100%;margin-bottom:8px;" />
-        <button class="btn btn-primary" type="submit" style="width:100%;">Testmail senden</button>
+        <button class="btn btn-primary" type="submit" style="width:100%;" {% if not automation.sending_permitted %}disabled{% endif %}>Testmail senden</button>
       </form>
       <a class="premium-action-card" href="{{ url_for('templates_view') }}">Vorlagen bearbeiten</a>
       <a class="premium-action-card" href="{{ url_for('database_tools') }}">Backup / Technik</a>
       <a class="premium-action-card" href="{{ url_for('admin_dashboard') }}">Zurück zum Dashboard</a>
-      <a class="premium-action-card" href="{{ url_for('run_automation_now') }}">Legacy: alten Lauf-Trigger öffnen</a>
     </div>
   </section>
 
