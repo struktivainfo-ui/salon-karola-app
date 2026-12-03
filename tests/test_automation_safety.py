@@ -196,6 +196,13 @@ class AutomationSafetyTests(unittest.TestCase):
 
             def __init__(self):
                 self.jobs = []
+                self.listeners = []
+
+            def add_listener(self, callback, events):
+                self.listeners.append((callback, events))
+
+            def remove_listener(self, callback):
+                self.listeners = [entry for entry in self.listeners if entry[0] is not callback]
 
             def add_job(self, callback, trigger, **kwargs):
                 self.jobs.append((callback, trigger, kwargs))
@@ -214,12 +221,17 @@ class AutomationSafetyTests(unittest.TestCase):
             "acquire_scheduler_leader": lambda path: True,
             "release_scheduler_leader": lambda: calls.append("released"),
             "run_automation_if_due": must_not_send,
+            "_automation_scheduler_event": lambda event: None,
+            "_record_scheduler_next_run": lambda reason: None,
+            "EVENT_JOB_SUBMITTED": 1, "EVENT_JOB_EXECUTED": 2,
+            "EVENT_JOB_ERROR": 4, "EVENT_JOB_MISSED": 8,
             "set_setting": lambda key, value: calls.append((key, value)),
         }
         _load_legacy_function("_ensure_scheduler_started", namespace)
         namespace["_ensure_scheduler_started"]()
         namespace["_ensure_scheduler_started"]()
         self.assertEqual(len(scheduler.jobs), 1)
+        self.assertEqual(len(scheduler.listeners), 1)
         callback, trigger, options = scheduler.jobs[0]
         self.assertIs(callback, must_not_send)
         self.assertEqual(trigger, "interval")

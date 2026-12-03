@@ -20,11 +20,18 @@ from datetime import datetime, timedelta
 from email.message import EmailMessage
 from functools import wraps
 from pathlib import Path
+from zoneinfo import ZoneInfo
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
 
 from apscheduler.schedulers.background import BackgroundScheduler
+from apscheduler.events import (
+    EVENT_JOB_ERROR,
+    EVENT_JOB_EXECUTED,
+    EVENT_JOB_MISSED,
+    EVENT_JOB_SUBMITTED,
+)
 from automation_safety import (
     acquire_scheduler_leader,
     release_scheduler_leader,
@@ -3061,13 +3068,27 @@ def appointment_whatsapp_text(customer, appointment):
 
 def get_automation_status():
     job = scheduler.get_job("automation_loop") if scheduler.running else None
+    now = datetime.now(ZoneInfo(APP_TIMEZONE))
+    recorded_next = _parse_dt_safe(get_setting("automation:scheduler_next_run_at"))
+    local_next = job.next_run_time if job and job.next_run_time else None
+    # A forked web worker can inherit a running scheduler with a frozen job.
+    # Prefer the next fire time recorded by the process that submitted the job.
+    if recorded_next and recorded_next.tzinfo and recorded_next > now:
+        next_run = recorded_next
+    elif local_next and local_next > now:
+        next_run = local_next
+    else:
+        next_run = None
+    owner_pid = get_setting("automation:scheduler_owner_pid")
     return {
         "last_run_at": get_setting("automation:last_run_at"),
         "last_run_summary": get_setting("automation:last_run_summary"),
         "last_run_error": get_setting("automation:last_run_error"),
         "scheduler_interval_minutes": get_setting("automation:scheduler_interval_minutes", "15") or "15",
         "scheduler_running": bool(scheduler.running and job),
-        "next_run_at": job.next_run_time.isoformat(timespec="seconds") if job and job.next_run_time else "",
+        "next_run_at": next_run.isoformat(timespec="seconds") if next_run else "",
+        "scheduler_owner_pid": owner_pid,
+        "scheduler_view_pid": str(os.getpid()),
         "sending_permitted": automatic_sending_allowed(),
         "birthday_sending_permitted": automatic_sending_allowed("birthday"),
         "reminder_sending_permitted": automatic_sending_allowed("reminder"),
@@ -8576,13 +8597,74 @@ def inject_globals():
     }
 
 
+def _record_scheduler_next_run(reason):
+    job = scheduler.get_job("automation_loop") if scheduler.running else None
+    next_run = job.next_run_time if job and job.next_run_time else None
+    if not next_run:
+        return ""
+    next_run = next_run.astimezone(ZoneInfo(APP_TIMEZONE))
+    if next_run <= datetime.now(ZoneInfo(APP_TIMEZONE)):
+        app.logger.warning(
+            "Scheduler-Zeit veraltet: job=automation_loop pid=%s reason=%s",
+            os.getpid(), reason,
+        )
+        return ""
+    value = next_run.isoformat(timespec="seconds")
+    set_setting("automation:scheduler_next_run_at", value)
+    set_setting("automation:scheduler_owner_pid", str(os.getpid()))
+    app.logger.info(
+        "Scheduler-Zeit: job=automation_loop pid=%s reason=%s next=%s",
+        os.getpid(), reason, value,
+    )
+    return value
+
+
+def _automation_scheduler_event(event):
+    if event.job_id != "automation_loop":
+        return
+    scheduled = (
+        event.scheduled_run_times[-1] if event.code == EVENT_JOB_SUBMITTED
+        else event.scheduled_run_time
+    )
+    scheduled_at = scheduled.astimezone(ZoneInfo(APP_TIMEZONE)).isoformat(timespec="seconds")
+    if event.code == EVENT_JOB_SUBMITTED:
+        try:
+            next_run = _record_scheduler_next_run("submitted")
+        except Exception as exc:
+            app.logger.error(
+                "Scheduler-Statusfehler: job=automation_loop pid=%s type=%s",
+                os.getpid(), type(exc).__name__,
+            )
+            next_run = ""
+        app.logger.info(
+            "Scheduler-Ereignis: job=automation_loop pid=%s event=submitted scheduled=%s next=%s",
+            os.getpid(), scheduled_at, next_run or "unknown",
+        )
+    else:
+        event_name = {
+            EVENT_JOB_EXECUTED: "executed",
+            EVENT_JOB_ERROR: "error",
+            EVENT_JOB_MISSED: "missed",
+        }.get(event.code, "unknown")
+        app.logger.info(
+            "Scheduler-Ereignis: job=automation_loop pid=%s event=%s scheduled=%s",
+            os.getpid(), event_name, scheduled_at,
+        )
+
+
 def _ensure_scheduler_started():
     if SAFE_MODE or not ENABLE_SCHEDULER or scheduler.running:
         return
     if not acquire_scheduler_leader(DB_PATH.parent):
         return
+    listener_registered = False
     try:
         interval_minutes = max(5, int(os.getenv("AUTOMATION_INTERVAL_MINUTES", "15")))
+        scheduler.add_listener(
+            _automation_scheduler_event,
+            EVENT_JOB_SUBMITTED | EVENT_JOB_EXECUTED | EVENT_JOB_ERROR | EVENT_JOB_MISSED,
+        )
+        listener_registered = True
         scheduler.add_job(
             run_automation_if_due, "interval", minutes=interval_minutes,
             id="automation_loop", replace_existing=True, coalesce=True,
@@ -8590,7 +8672,10 @@ def _ensure_scheduler_started():
         )
         set_setting("automation:scheduler_interval_minutes", str(interval_minutes))
         scheduler.start()
+        _record_scheduler_next_run("started")
     except Exception:
+        if listener_registered:
+            scheduler.remove_listener(_automation_scheduler_event)
         release_scheduler_leader()
         app.logger.exception("Scheduler konnte nicht gestartet werden")
 

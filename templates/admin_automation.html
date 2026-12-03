@@ -24,7 +24,13 @@
     <article class="premium-stat-card">
       <div class="premium-stat-label">Scheduler</div>
       <div class="premium-stat-value">{{ 'aktiv' if automation.scheduler_running else 'aus' }}</div>
-      <div class="premium-stat-foot">{{ 'konfiguriert' if scheduler_enabled else 'deaktiviert' }}</div>
+      <div class="premium-stat-foot">
+        {% if automation.scheduler_owner_pid and automation.scheduler_owner_pid != automation.scheduler_view_pid %}
+          Laufprozess {{ automation.scheduler_owner_pid }} · Ansicht {{ automation.scheduler_view_pid }}
+        {% else %}
+          {{ 'konfiguriert' if scheduler_enabled else 'deaktiviert' }}
+        {% endif %}
+      </div>
     </article>
     <article class="premium-stat-card">
       <div class="premium-stat-label">Heute gesendet</div>
